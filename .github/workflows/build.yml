@@ -31,14 +31,15 @@ jobs:
         with:
           xmake-version: latest
 
+      # 0.1.0 首次构建失败：在 bash 里运行 xmake 会把平台识别成 msys，directxmath / directxtk 不支持 → 用 cmd、明确指定 windows / x64
       - name: Build
         id: build
-        shell: bash
+        shell: cmd
         continue-on-error: true
         run: |
-          set -o pipefail
-          xmake f -y -m releasedbg --skyrim_vr=n 2>&1 | tee build.log
-          xmake -y -v 2>&1 | tee -a build.log
+          xmake f -y -p windows -a x64 -m releasedbg --skyrim_vr=n > build.log 2>&1 || (type build.log & exit /b 1)
+          xmake -y -v >> build.log 2>&1 || (type build.log & exit /b 1)
+          type build.log
 
       - name: Publish results to ci-results branch
         if: always()
@@ -46,8 +47,8 @@ jobs:
         run: |
           mkdir -p out
           tail -c 60000 build.log > out/build.log || echo "no log" > out/build.log
-          dll=$(find build -name NightreignHookJumpInertia.dll | head -1)
-          pdb=$(find build -name NightreignHookJumpInertia.pdb | head -1)
+          dll=$(find build -name NightreignHookJumpInertia.dll 2>/dev/null | head -1 || true)
+          pdb=$(find build -name NightreignHookJumpInertia.pdb 2>/dev/null | head -1 || true)
           if [ "${{ steps.build.outcome }}" = "success" ] && [ -n "$dll" ]; then
             cp "$dll" out/; [ -n "$pdb" ] && cp "$pdb" out/
             echo "success ${GITHUB_SHA}" > out/status.txt
