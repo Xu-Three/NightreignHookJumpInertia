@@ -1,0 +1,66 @@
+name: build
+
+# 云端编译 SKSE 插件（本地没有 C++ 工具链）。结果写回 ci-results 分支：
+#   status.txt（success / failure + 提交号）、build.log（构建日志末尾）、NightreignHookJumpInertia.dll / .pdb（成功时）
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  COMMONLIB_REPO: https://github.com/alandtse/CommonLibVR
+  COMMONLIB_COMMIT: 8c4025b01fac2bea1bbe73a3a9da7b4fde338343   # 同 Attack Animation Fling Fix NG 0.1.8
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: CommonLibSSE-NG
+        shell: bash
+        run: |
+          git clone --filter=blob:none "$COMMONLIB_REPO" lib/commonlibsse-ng
+          git -C lib/commonlibsse-ng checkout "$COMMONLIB_COMMIT"
+          git -C lib/commonlibsse-ng submodule update --init --recursive
+
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Build
+        id: build
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xmake f -y -m releasedbg --skyrim_vr=n 2>&1 | tee build.log
+          xmake -y -v 2>&1 | tee -a build.log
+
+      - name: Publish results to ci-results branch
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p out
+          tail -c 60000 build.log > out/build.log || echo "no log" > out/build.log
+          dll=$(find build -name NightreignHookJumpInertia.dll | head -1)
+          pdb=$(find build -name NightreignHookJumpInertia.pdb | head -1)
+          if [ "${{ steps.build.outcome }}" = "success" ] && [ -n "$dll" ]; then
+            cp "$dll" out/; [ -n "$pdb" ] && cp "$pdb" out/
+            echo "success ${GITHUB_SHA}" > out/status.txt
+          else
+            echo "failure ${GITHUB_SHA}" > out/status.txt
+          fi
+          cd out
+          git init -q
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout -q -b ci-results
+          git add -A
+          git commit -q -m "build ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" ci-results
+          cat status.txt
+          grep -q success status.txt
