@@ -63,6 +63,7 @@ namespace Settings
         blastBackPeak = Float("fBlastBackPeak", blastBackPeak);
         blastBackRamp = (std::max)(Float("fBlastBackRamp", blastBackRamp), 0.02f);
         blastBackDecay = (std::max)(Float("fBlastBackDecay", blastBackDecay), 0.05f);
+        blastBackKeep = Float("fBlastBackKeep", blastBackKeep);
         blastMaxTime = Float("fBlastMaxTime", blastMaxTime);
         logger::info("空中打桩爆炸：启用 {}，上升 {:.0f} / {:.2f} s，后撤峰值 {:.0f}（{:.2f} s 升、衰减 {:.2f} s）", pileBlast, blastRiseHeight,
             blastRiseTime, blastBackPeak, blastBackRamp, blastBackDecay);

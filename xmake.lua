@@ -6,7 +6,7 @@ set_xmakever("3.0.0")
 includes("lib/commonlibsse-ng")
 
 set_project("NightreignHookJumpInertia")
-set_version("0.2.1")
+set_version("0.2.2")
 set_license("MIT")
 
 set_languages("c++23")

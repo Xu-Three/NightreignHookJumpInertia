@@ -22,8 +22,9 @@ namespace Settings
     inline float       gravity = 9.81f;           // Havok m/s²
     inline float       blastBackPeak = 790.0f;    // 后撤峰值速度（单位/s）
     inline float       blastBackRamp = 0.3f;      // 升到峰值用时（秒）
-    inline float       blastBackDecay = 0.6f;     // 之后指数衰减的时间常数（秒）；平地着地时后撤约 491
-    inline float       blastMaxTime = 3.0f;
+    inline float       blastBackDecay = 0.32f;    // 之后衰减到保持速度的时间常数（秒）；平地着地（τ ≈ 1.15 s）时后撤约 491
+    inline float       blastBackKeep = 250.0f;    // 0.2.2：衰减后一直保持到落地的后撤速度（单位/s）
+    inline float       blastMaxTime = 4.0f;
     inline std::vector<std::string> endEvents{ "JumpLand", "JumpLandDirectional", "attackStop" };
 
     void Load();

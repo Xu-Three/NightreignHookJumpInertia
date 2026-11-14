@@ -14,6 +14,7 @@ namespace Blast
             std::mutex        lock;
             float             dirX = 0.0f, dirY = 0.0f;   // 世界坐标的后撤方向（单位向量）
             Clock::time_point start{};                    // τ = 0（爆炸上冲开始 = 击发注释时刻 − blastLead）
+            Clock::time_point lastApply{};                // 最近一次在空中 / 起跳状态写速度的时刻（0.2.2：断档 = 已落地）
             int               logged = 0;
             std::uint32_t     serial = 0;
         };
@@ -35,7 +36,7 @@ namespace Blast
             return -Settings::gravity * kHavokToUnits * (a_tau - T);
         }
 
-        // 水平后撤速度（单位/s）：smoothstep 升到峰值，再指数衰减
+        // 水平后撤速度（单位/s）：smoothstep 升到峰值，再指数衰减到 blastBackKeep 并一直保持到落地（0.2.2；0.2.0 衰减到 0）
         float BackSpeed(float a_tau)
         {
             const float r = Settings::blastBackRamp;
@@ -43,7 +44,8 @@ namespace Blast
                 const float u = (std::max)(a_tau, 0.0f) / r;
                 return Settings::blastBackPeak * u * u * (3.0f - 2.0f * u);
             }
-            return Settings::blastBackPeak * std::exp(-(a_tau - r) / Settings::blastBackDecay);
+            const float keep = (std::min)(Settings::blastBackKeep, Settings::blastBackPeak);
+            return keep + (Settings::blastBackPeak - keep) * std::exp(-(a_tau - r) / Settings::blastBackDecay);
         }
     }
 
@@ -52,23 +54,24 @@ namespace Blast
     void Begin(RE::PlayerCharacter* a_player, std::uint32_t a_serial, float a_lead)
     {
         auto* cc = a_player->GetCharController();
-        if (!cc || cc->context.currentState == RE::hkpCharacterStateType::kOnGround) {
-            if (Settings::debugLog) {
-                logger::info("#{} 空中打桩爆炸信号：角色在地面，不处理", a_serial);   // 空中施放、爆炸前已落地
-            }
+        if (!cc) {
             return;
         }
+        // 0.2.2：爆炸前已落地（钩爪跳 / 低处跳起后施放，0.667 s 内就着地）也照样炸飞——0.2.1 这时直接放弃，实测 3 次里 2 次如此。
+        //   地面状态下本补丁的物理钩子不运行；追踪者技艺剪辑同一时刻的 Apply Impulse 竖直冲量会把角色送回起跳 / 空中状态，之后由本补丁接管。
+        const bool grounded = cc->context.currentState == RE::hkpCharacterStateType::kOnGround;
         const float a = a_player->GetAngleZ();
         std::lock_guard l(g_state.lock);
         g_state.dirX = -std::sin(a);
         g_state.dirY = -std::cos(a);
         g_state.start = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(a_lead));
         g_state.logged = 0;
+        g_state.lastApply = Clock::now();
         g_state.serial = a_serial;
         g_state.active = true;
         if (Settings::debugLog) {
-            logger::info("#{} 空中打桩爆炸：朝向 {:.1f}°，后撤峰值 {:.0f} /s，上升 {:.0f}", a_serial, a * 57.29578f,
-                Settings::blastBackPeak, Settings::blastRiseHeight);
+            logger::info("#{} 空中打桩爆炸：朝向 {:.1f}°，后撤峰值 {:.0f} /s → 保持 {:.0f}，上升 {:.0f}，爆炸时{}", a_serial, a * 57.29578f,
+                Settings::blastBackPeak, Settings::blastBackKeep, Settings::blastRiseHeight, grounded ? "已在地面" : "在空中");
         }
     }
 
@@ -85,18 +88,24 @@ namespace Blast
         if (!Active()) {
             return false;
         }
-        float dx, dy, tau;
+        float dx, dy, tau, gap;
         int   logged;
         {
             std::lock_guard l(g_state.lock);
             dx = g_state.dirX;
             dy = g_state.dirY;
             tau = Tau();
+            gap = std::chrono::duration<float>(Clock::now() - g_state.lastApply).count();
+            g_state.lastApply = Clock::now();
             logged = g_state.logged;
         }
         const float back = BackSpeed(tau);
-        if (tau > Settings::blastMaxTime || (tau > Settings::blastBackRamp && back < 30.0f)) {
-            End(tau > Settings::blastMaxTime ? "超时" : "后撤速度已很小");
+        if (tau > Settings::blastMaxTime) {
+            End("超时");
+            return false;
+        }
+        if (tau > 0.3f && gap > 0.12f) {   // 已有一段时间不在空中 / 起跳状态 = 落地了（地面状态不进本钩子）
+            End("落地");
             return false;
         }
         float o[4];
