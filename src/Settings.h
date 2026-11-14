@@ -13,7 +13,8 @@ namespace Settings
     inline bool        debugLog = true;     // 每次出招记录 0.1 / 0.3 / 0.6 s 的水平速度
     // 0.2.0 空中袭击桩柱爆炸冲量（Blast.h）
     inline bool        pileBlast = true;
-    inline std::string blastPayload = "$NWS_PileFireAir";   // 空中打桩剪辑 0.70 s 击发注释的 payload
+    inline std::string blastEvent = "NWS_PileBlast";        // 0.2.1：空中打桩剪辑 0.667 s 的注解事件（爆炸上冲开始）
+    inline std::string blastPayload = "$NWS_PileFireAir";   // 0.2.0 兜底：0.70 s 击发注释的 payload
     inline float       blastLead = 0.033f;        // 击发注释比爆炸上冲开始（0.667 s）晚多少秒
     inline float       blastRiseHeight = 80.0f;   // 上升高度（单位）
     inline float       blastRiseTime = 0.667f;    // 上升用时（秒）

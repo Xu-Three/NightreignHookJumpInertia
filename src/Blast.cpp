@@ -49,17 +49,20 @@ namespace Blast
 
     bool Active() { return g_state.active.load(std::memory_order_relaxed); }
 
-    void Begin(RE::PlayerCharacter* a_player, std::uint32_t a_serial)
+    void Begin(RE::PlayerCharacter* a_player, std::uint32_t a_serial, float a_lead)
     {
         auto* cc = a_player->GetCharController();
         if (!cc || cc->context.currentState == RE::hkpCharacterStateType::kOnGround) {
-            return;   // 地面击发（空中施放、爆炸前已落地）不处理
+            if (Settings::debugLog) {
+                logger::info("#{} 空中打桩爆炸信号：角色在地面，不处理", a_serial);   // 空中施放、爆炸前已落地
+            }
+            return;
         }
         const float a = a_player->GetAngleZ();
         std::lock_guard l(g_state.lock);
         g_state.dirX = -std::sin(a);
         g_state.dirY = -std::cos(a);
-        g_state.start = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(Settings::blastLead));
+        g_state.start = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(a_lead));
         g_state.logged = 0;
         g_state.serial = a_serial;
         g_state.active = true;

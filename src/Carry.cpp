@@ -154,17 +154,19 @@ namespace Carry
                     return RE::BSEventNotifyControl::kContinue;
                 }
                 const std::string_view tag = a_event->tag.c_str() ? a_event->tag.c_str() : "";
-                if (tag == "PIE"sv && Settings::pileBlast) {
+                if (Settings::pileBlast && !Settings::blastEvent.empty() && tag == Settings::blastEvent) {
+                    Blast::Begin(player, ++g_state.serial, 0.0f);   // 0.2.1：剪辑 0.667 s 的 NWS_PileBlast（爆炸上冲开始）
+                } else if (tag == "PIE"sv && Settings::pileBlast) {
                     const std::string_view pay = a_event->payload.c_str() ? a_event->payload.c_str() : "";
-                    if (pay == Settings::blastPayload) {
-                        Blast::Begin(player, ++g_state.serial);
+                    if (pay == Settings::blastPayload && !Blast::Active()) {   // 0.2.0 的触发方式（实测收不到），保留作兜底
+                        Blast::Begin(player, ++g_state.serial, Settings::blastLead);
                     }
                 } else if (tag == "BfcoJumpStop"sv && !Blast::Active()) {
                     Begin(player);
                 } else if (Blast::Active() && (tag == "JumpLand"sv || tag == "JumpLandDirectional"sv)) {
                     Blast::End(a_event->tag.c_str());
                 }
-                if (tag != "PIE"sv && tag != "BfcoJumpStop"sv && g_state.active) {
+                if (tag != "PIE"sv && tag != "BfcoJumpStop"sv && tag != Settings::blastEvent && g_state.active) {
                     for (const auto& e : Settings::endEvents) {
                         if (tag == e) {
                             End(e.c_str());

@@ -53,6 +53,7 @@ namespace Settings
         clampRise = Bool("bClampRise", clampRise);
         debugLog = Bool("bDebugLog", debugLog);
         pileBlast = Bool("bPileBlast", pileBlast);
+        blastEvent = Str("sBlastEvent", blastEvent);
         blastPayload = Str("sBlastPayload", blastPayload);
         blastLead = Float("fBlastLead", blastLead);
         blastRiseHeight = Float("fBlastRiseHeight", blastRiseHeight);
