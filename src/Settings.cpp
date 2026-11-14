@@ -52,6 +52,19 @@ namespace Settings
         minSpeed = Float("fMinSpeed", minSpeed);
         clampRise = Bool("bClampRise", clampRise);
         debugLog = Bool("bDebugLog", debugLog);
+        pileBlast = Bool("bPileBlast", pileBlast);
+        blastPayload = Str("sBlastPayload", blastPayload);
+        blastLead = Float("fBlastLead", blastLead);
+        blastRiseHeight = Float("fBlastRiseHeight", blastRiseHeight);
+        blastRiseTime = (std::max)(Float("fBlastRiseTime", blastRiseTime), 0.05f);
+        blastZHold = Float("fBlastZHold", blastZHold);
+        gravity = Float("fGravity", gravity);
+        blastBackPeak = Float("fBlastBackPeak", blastBackPeak);
+        blastBackRamp = (std::max)(Float("fBlastBackRamp", blastBackRamp), 0.02f);
+        blastBackDecay = (std::max)(Float("fBlastBackDecay", blastBackDecay), 0.05f);
+        blastMaxTime = Float("fBlastMaxTime", blastMaxTime);
+        logger::info("空中打桩爆炸：启用 {}，上升 {:.0f} / {:.2f} s，后撤峰值 {:.0f}（{:.2f} s 升、衰减 {:.2f} s）", pileBlast, blastRiseHeight,
+            blastRiseTime, blastBackPeak, blastBackRamp, blastBackDecay);
         const auto ends = Str("sEndEvents", "");
         if (!ends.empty()) {
             endEvents.clear();

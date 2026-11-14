@@ -37,7 +37,7 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
 {
     SKSE::Init(a_skse);
     SetupLog();
-    logger::info("追踪者钩爪跳惯性补丁 0.1.0 加载");
+    logger::info("追踪者钩爪跳惯性补丁 0.2.0 加载");
     Settings::Load();
     if (!Settings::enabled) {
         logger::info("设置中已禁用");

@@ -1,0 +1,120 @@
+#include "Blast.h"
+#include "Settings.h"
+
+namespace Blast
+{
+    namespace
+    {
+        using Clock = std::chrono::steady_clock;
+        constexpr float kHavokToUnits = 69.99125f;
+
+        struct State
+        {
+            std::atomic<bool> active{ false };
+            std::mutex        lock;
+            float             dirX = 0.0f, dirY = 0.0f;   // 世界坐标的后撤方向（单位向量）
+            Clock::time_point start{};                    // τ = 0（爆炸上冲开始 = 击发注释时刻 − blastLead）
+            int               logged = 0;
+            std::uint32_t     serial = 0;
+        };
+        State g_state;
+
+        float Tau()
+        {
+            return std::chrono::duration<float>(Clock::now() - g_state.start).count();
+        }
+
+        // 竖直速度（单位/s）：上升段 = d/dτ [H·(1 − (1 − u)²)]，之后重力下落
+        float RiseSpeed(float a_tau)
+        {
+            const float T = Settings::blastRiseTime;
+            if (a_tau < T) {
+                const float u = a_tau / T;
+                return Settings::blastRiseHeight * 2.0f * (1.0f - u) / T;
+            }
+            return -Settings::gravity * kHavokToUnits * (a_tau - T);
+        }
+
+        // 水平后撤速度（单位/s）：smoothstep 升到峰值，再指数衰减
+        float BackSpeed(float a_tau)
+        {
+            const float r = Settings::blastBackRamp;
+            if (a_tau < r) {
+                const float u = (std::max)(a_tau, 0.0f) / r;
+                return Settings::blastBackPeak * u * u * (3.0f - 2.0f * u);
+            }
+            return Settings::blastBackPeak * std::exp(-(a_tau - r) / Settings::blastBackDecay);
+        }
+    }
+
+    bool Active() { return g_state.active.load(std::memory_order_relaxed); }
+
+    void Begin(RE::PlayerCharacter* a_player, std::uint32_t a_serial)
+    {
+        auto* cc = a_player->GetCharController();
+        if (!cc || cc->context.currentState == RE::hkpCharacterStateType::kOnGround) {
+            return;   // 地面击发（空中施放、爆炸前已落地）不处理
+        }
+        const float a = a_player->GetAngleZ();
+        std::lock_guard l(g_state.lock);
+        g_state.dirX = -std::sin(a);
+        g_state.dirY = -std::cos(a);
+        g_state.start = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(Settings::blastLead));
+        g_state.logged = 0;
+        g_state.serial = a_serial;
+        g_state.active = true;
+        if (Settings::debugLog) {
+            logger::info("#{} 空中打桩爆炸：朝向 {:.1f}°，后撤峰值 {:.0f} /s，上升 {:.0f}", a_serial, a * 57.29578f,
+                Settings::blastBackPeak, Settings::blastRiseHeight);
+        }
+    }
+
+    void End(const char* a_why)
+    {
+        if (g_state.active.exchange(false) && Settings::debugLog) {
+            std::lock_guard l(g_state.lock);
+            logger::info("#{} 爆炸冲量结束：{}（τ = {:.2f} s）", g_state.serial, a_why, Tau());
+        }
+    }
+
+    bool Apply(RE::bhkCharacterController* a_cc)
+    {
+        if (!Active()) {
+            return false;
+        }
+        float dx, dy, tau;
+        int   logged;
+        {
+            std::lock_guard l(g_state.lock);
+            dx = g_state.dirX;
+            dy = g_state.dirY;
+            tau = Tau();
+            logged = g_state.logged;
+        }
+        const float back = BackSpeed(tau);
+        if (tau > Settings::blastMaxTime || (tau > Settings::blastBackRamp && back < 30.0f)) {
+            End(tau > Settings::blastMaxTime ? "超时" : "后撤速度已很小");
+            return false;
+        }
+        float o[4];
+        _mm_storeu_ps(o, a_cc->outVelocity.quad);
+        const float k = back / kHavokToUnits;
+        o[0] = dx * k;
+        o[1] = dy * k;
+        const bool ownZ = tau < Settings::blastRiseTime + Settings::blastZHold;
+        if (ownZ) {
+            o[2] = RiseSpeed(tau) / kHavokToUnits;
+        }
+        a_cc->outVelocity.quad = _mm_setr_ps(o[0], o[1], o[2], o[3]);
+        static constexpr float kMarks[] = { 0.1f, 0.4f, 0.8f, 1.2f };
+        if (Settings::debugLog && logged < 4 && tau >= kMarks[logged]) {
+            {
+                std::lock_guard l(g_state.lock);
+                ++g_state.logged;
+            }
+            logger::info("#{} 爆炸 τ = {:.2f} s：后撤 {:.0f} /s，竖直 {:.0f} /s（{}）", g_state.serial, tau, back,
+                o[2] * kHavokToUnits, ownZ ? "本补丁写入" : "物理");
+        }
+        return true;
+    }
+}

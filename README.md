@@ -3,12 +3,21 @@
 追踪者技艺（`NightreignWylderSkills`）的**可选补丁**：一个独立的 SKSE 插件。钩爪跳滞空时出 BFCO 跳跃攻击，
 先保持钩爪跳的水平惯性，再平滑交给攻击动作自身的位移，而不是出招后马上垂直落地。
 
-- 版本：0.1.0（未编译 / 未实机）
+- 版本：0.2.0（加空中袭击桩柱爆炸冲量；未实机）
 - 部署目录：`mods\追踪者钩爪跳惯性补丁-Nightreign Hook Jump Inertia\`（`SKSE\Plugins\NightreignHookJumpInertia.dll` + `.ini`）。
   MO2 中启用即生效，禁用即恢复原表现；不需要改 ESP，也不需要追踪者技艺重新构建。
 - 前置：SKSE64、Address Library（SE 1.5.97 已有）、追踪者技艺（读取其钩爪跳空中标记 `NightreignWylderSkills.esp:000B3A`；没有该插件时不工作）。
 - 编译：本机没有 C++ 工具链，用 GitHub Actions 云端编译（`.github/workflows/build.yml`，xmake + CommonLibSSE-NG，
   CommonLib 提交与 Attack Animation Fling Fix NG 0.1.8 相同）。构建结果写回仓库 `ci-results` 分支。
+
+## 编译与部署流程
+
+1. 源码以本目录为准；推送用独立本地仓库 `.tools\ci-repos\NightreignHookJumpInertia`（复制本目录内容后提交，远端 `github.com/Xu-Three/NightreignHookJumpInertia`，私有）。
+   推送 / 查询用本机 git 凭据管理器的登录（GitHub 连接器无权创建或访问该仓库）。
+2. 推送 `main` 后 GitHub Actions 自动构建（约 30 分钟，大部分时间在编 CommonLibSSE-NG）；`.tools\ci-repos\ci_wait.sh` 等待完成并下载任务日志。
+3. `git fetch origin ci-results` 后运行 `python scripts\hook-jump-inertia\deploy.py`：校验状态与提交号、DLL 导出，部署 DLL / PDB，ini 不存在时才复制（保留调参）。
+- 构建记录：0.1.0 第一次（b6dc31d）失败——在 bash 里运行 xmake 平台被识别成 msys，directxmath / directxtk 不支持；改用 cmd 并指定 `-p windows -a x64`（47664e4）后成功，
+  DLL 532992 字节，导出 `SKSEPlugin_Load / Query / Version`，本插件源码无编译警告。
 
 ## 为什么需要
 
@@ -24,6 +33,17 @@ Papyrus 定时补冲量间隔不稳，会卡顿、滑步（3.3.3 撤回）；按
    `bClampRise` 时不超过出招瞬间的上升速度（Attack Animation Fling Fix NG 的竖直 × 5 等不会再把人抛高）。
 3. 结束：交接完成、或 `sEndEvents`（默认 `JumpLand / JumpLandDirectional / attackStop`）、或读档。
 
+## 0.2.0 空中袭击桩柱爆炸冲量
+
+用户（2026-11-14）：空中打桩爆炸后的上冲和后撤应与钩爪跳滞空派生一样平滑保持惯性；没有补丁时（追踪者技艺 3.4.1 的 Apply Impulse 注释）后撤约一秒就垂直落地，
+直接在本补丁里加上。
+
+- 触发：空中打桩剪辑 0.70 s 的击发注释 `PIE.$NWS_PileFireAir`（行为图事件 tag `PIE`、payload `$NWS_PileFireAir`），且角色控制器不在地面状态。
+- 每个物理步改写速度（`Blast.cpp`，方向 = 击发时朝向正后方）：竖直在 0.667 s 内按 80 单位减速上升（同追踪者技艺 `air_lift.lift`），之后按重力下落、0.15 s 后交还物理；
+  水平 0.3 s 内 smoothstep 升到 790 /s，再按 0.6 s 时间常数指数衰减——平地着地（约 1.23 s）时后撤约 491（同地面普通版），高处使用时后撤惯性一直保持到落地。
+- 优先于钩爪跳惯性：爆炸期间钩爪跳惯性停止。结束：落地、后撤速度 < 30、3 s、或落地事件。
+- 追踪者技艺 ESP 里的 Apply Impulse 注释保留（没有本补丁时的表现）；两者同时写速度时以本补丁在物理步里的写入为准。
+
 ## 文件
 
 | 文件 | 说明 |
@@ -31,7 +51,8 @@ Papyrus 定时补冲量间隔不稳，会卡顿、滑步（3.3.3 撤回）；按
 | `xmake.lua` | 构建配置（commonlibsse-ng.plugin 规则；关闭 VR 支持） |
 | `src/main.cpp` | 插件入口、日志、SKSE 消息 |
 | `src/Settings.*` | ini 读取 |
-| `src/Carry.*` | 事件监听与物理钩子 |
+| `src/Carry.*` | 事件监听、物理钩子、钩爪跳惯性 |
+| `src/Blast.*` | 0.2.0 空中打桩爆炸冲量 |
 | `NightreignHookJumpInertia.ini` | 默认设置（部署到 `SKSE\Plugins\`） |
 | `.github/workflows/build.yml` | 云端编译 |
 

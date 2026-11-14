@@ -1,3 +1,4 @@
+#include "Blast.h"
 #include "Carry.h"
 #include "Settings.h"
 
@@ -120,6 +121,14 @@ namespace Carry
             static void thunk(RE::bhkCharacterState* a_this, RE::bhkCharacterController* a_cc)
             {
                 func(a_this, a_cc);
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                if (!player || player->GetCharController() != a_cc) {
+                    return;
+                }
+                if (Blast::Apply(a_cc)) {   // 0.2.0：空中打桩爆炸冲量优先，期间不做钩爪跳惯性
+                    End("空中打桩爆炸接管");
+                    return;
+                }
                 Apply(a_cc);
             }
             static inline REL::Relocation<decltype(thunk)> func;
@@ -145,9 +154,17 @@ namespace Carry
                     return RE::BSEventNotifyControl::kContinue;
                 }
                 const std::string_view tag = a_event->tag.c_str() ? a_event->tag.c_str() : "";
-                if (tag == "BfcoJumpStop"sv) {
+                if (tag == "PIE"sv && Settings::pileBlast) {
+                    const std::string_view pay = a_event->payload.c_str() ? a_event->payload.c_str() : "";
+                    if (pay == Settings::blastPayload) {
+                        Blast::Begin(player, ++g_state.serial);
+                    }
+                } else if (tag == "BfcoJumpStop"sv && !Blast::Active()) {
                     Begin(player);
-                } else if (g_state.active) {
+                } else if (Blast::Active() && (tag == "JumpLand"sv || tag == "JumpLandDirectional"sv)) {
+                    Blast::End(a_event->tag.c_str());
+                }
+                if (tag != "PIE"sv && tag != "BfcoJumpStop"sv && g_state.active) {
                     for (const auto& e : Settings::endEvents) {
                         if (tag == e) {
                             End(e.c_str());
@@ -183,6 +200,7 @@ namespace Carry
     void OnGameLoaded()
     {
         g_state.active = false;
+        Blast::End("读档");
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             player->AddAnimationGraphEventSink(GraphSink::Get());
             logger::info("已给玩家挂接动画事件监听");
