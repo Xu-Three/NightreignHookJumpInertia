@@ -3,7 +3,7 @@
 追踪者技艺（`NightreignWylderSkills`）的**可选补丁**：一个独立的 SKSE 插件。钩爪跳滞空时出 BFCO 跳跃攻击，
 先保持钩爪跳的水平惯性，再平滑交给攻击动作自身的位移，而不是出招后马上垂直落地。
 
-- 版本：0.2.2（空中打桩：爆炸前已落地也照样炸飞；后撤衰减到 250 /s 后一直保持到落地）
+- 版本：0.2.2（空中打桩：爆炸前已落地也照样炸飞；后撤衰减到 250 /s 后一直保持到落地；2026-11-14 云端编译成功（6f2385d）、已部署，未实机）
 - 部署目录：`mods\追踪者钩爪跳惯性补丁-Nightreign Hook Jump Inertia\`（`SKSE\Plugins\NightreignHookJumpInertia.dll` + `.ini`）。
   MO2 中启用即生效，禁用即恢复原表现；不需要改 ESP，也不需要追踪者技艺重新构建。
 - 前置：SKSE64、Address Library（SE 1.5.97 已有）、追踪者技艺（读取其钩爪跳空中标记 `NightreignWylderSkills.esp:000B3A`；没有该插件时不工作）。

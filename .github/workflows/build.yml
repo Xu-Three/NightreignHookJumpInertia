@@ -1,7 +1,7 @@
 name: build
 
 # 云端编译 SKSE 插件（本地没有 C++ 工具链）。结果写回 ci-results 分支：
-#   status.txt（success / failure + 提交号）、build.log（构建日志末尾）、NightreignHookJumpInertia.dll / .pdb（成功时）
+#   status.txt（success / failure + 提交号）、build.log（构建日志末尾）、NightreignWylderSkills.dll / .pdb（成功时）
 on:
   push:
     branches: [main]
@@ -47,8 +47,8 @@ jobs:
         run: |
           mkdir -p out
           tail -c 60000 build.log > out/build.log || echo "no log" > out/build.log
-          dll=$(find build -name NightreignHookJumpInertia.dll 2>/dev/null | head -1 || true)
-          pdb=$(find build -name NightreignHookJumpInertia.pdb 2>/dev/null | head -1 || true)
+          dll=$(find build -name NightreignWylderSkills.dll 2>/dev/null | head -1 || true)
+          pdb=$(find build -name NightreignWylderSkills.pdb 2>/dev/null | head -1 || true)
           if [ "${{ steps.build.outcome }}" = "success" ] && [ -n "$dll" ]; then
             cp "$dll" out/; [ -n "$pdb" ] && cp "$pdb" out/
             echo "success ${GITHUB_SHA}" > out/status.txt

@@ -1,15 +1,22 @@
+// 追踪者技艺（NightreignWylderSkills）SKSE 插件。
+// 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2（钩爪跳惯性 Carry、空中打桩爆炸冲量 Blast）并入，
+//        新增钩爪射击命中判定（HookAim）与钩索两端贴合（HookRope）。
 #include "Carry.h"
+#include "HookAim.h"
+#include "HookRope.h"
 #include "Settings.h"
 
 namespace
 {
+    constexpr auto kVersion = "3.7.0";
+
     void SetupLog()
     {
         auto folder = SKSE::log::log_directory();
         if (!folder) {
             return;
         }
-        auto path = *folder / "NightreignHookJumpInertia.log";
+        auto path = *folder / "NightreignWylderSkills.log";
         auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), true);
         auto log = std::make_shared<spdlog::logger>("log", std::move(sink));
         spdlog::set_default_logger(std::move(log));
@@ -21,11 +28,16 @@ namespace
     {
         switch (a_msg->type) {
         case SKSE::MessagingInterface::kDataLoaded:
-            Carry::OnDataLoaded();
+            if (Settings::enabled) {
+                Carry::OnDataLoaded();
+            }
+            HookAim::OnDataLoaded();
             break;
         case SKSE::MessagingInterface::kPostLoadGame:
         case SKSE::MessagingInterface::kNewGame:
-            Carry::OnGameLoaded();
+            if (Settings::enabled) {
+                Carry::OnGameLoaded();
+            }
             break;
         default:
             break;
@@ -37,13 +49,18 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
 {
     SKSE::Init(a_skse);
     SetupLog();
-    logger::info("追踪者钩爪跳惯性补丁 0.2.2 加载");
-    Settings::Load();
-    if (!Settings::enabled) {
-        logger::info("设置中已禁用");
-        return true;
+    logger::info("追踪者技艺 SKSE 插件 {} 加载", kVersion);
+    if (GetModuleHandleA("NightreignHookJumpInertia.dll")) {
+        logger::warn("旧版独立补丁 NightreignHookJumpInertia.dll 仍在加载：钩爪跳惯性会被处理两次，请在 MO2 中禁用“追踪者钩爪跳惯性补丁”");
     }
-    Carry::Install();
+    Settings::Load();
+    SKSE::AllocTrampoline(64);
+    if (Settings::enabled) {
+        Carry::Install();
+    }
+    if (Settings::hookRope) {
+        HookRope::Install();
+    }
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     return true;
 }
