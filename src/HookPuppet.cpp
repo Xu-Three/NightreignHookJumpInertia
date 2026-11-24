@@ -308,7 +308,7 @@ namespace HookPuppet
                 g_track.offset = r.launch->world.translate - s.origin;
                 g_track.launchRot = r.launch->world.rotate;
                 if (Settings::hookLog) {
-                    logger::info("[钩爪 #{}] 出膛：真实出膛点 − 估计 {:.0f}，钩点 {}", s.serial, g_track.offset.Length(), s.hit ? "钩住" : "落空");
+                    logger::info("[钩爪 #{}] 出膛：真实出膛点 − 估计 {:.0f}，钩点 {}", s.serial, g_track.offset.Length(), s.hit ? "钩住" : "停在空中");
                 }
             }
             RE::NiPoint3 pos;
@@ -358,7 +358,15 @@ namespace HookPuppet
             const auto dirRope = Normalize(v);
             const auto ropeRot = RopeFrame(dirRope);
             const int used = L < 1.0f ? 0 : (std::min)(kSegments, static_cast<int>(std::ceil(L / kSegLen)));
-            for (const auto& pp : r.puppets) {
+            // 3.9.0：同一时刻可能挂着上一次施放的木偶实例（钩爪特效 3 s 才消失），只驱动最后挂上的那个，其余隐藏
+            for (std::size_t k = 0; k + 1 < r.puppets.size(); ++k) {
+                Hide(r.puppets[k].head);
+                for (auto* sg : r.puppets[k].segs) {
+                    Hide(sg);
+                }
+            }
+            {
+                const auto& pp = r.puppets.back();
                 Put(pp.head, head);
                 for (int i = 0; i < kSegments; ++i) {
                     if (!pp.segs[i]) {

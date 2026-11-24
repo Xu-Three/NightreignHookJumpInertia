@@ -93,56 +93,28 @@ namespace Settings
         void LoadHook()
         {
             constexpr auto S = "Hook";
-            hookAim = Bool(S, "bAim", hookAim);
             hookPuppet = Bool(S, "bPuppet", hookPuppet);
             markerID = Hex(S, "sMarkerFormID", markerID);
-            aimGlobalID = Hex(S, "sAimGlobalFormID", aimGlobalID);
-            tierGlobalID = Hex(S, "sTierGlobalFormID", tierGlobalID);
             mouthRight = Float(S, "fMouthRight", mouthRight);
             mouthAhead = Float(S, "fMouthAhead", mouthAhead);
             mouthUp = Float(S, "fMouthUp", mouthUp);
-            aimRange = Float(S, "fAimRange", aimRange);
+            aimAhead = Float(S, "fAimAhead", aimAhead);
+            aimRight = Float(S, "fAimRight", aimRight);
+            aimUp = Float(S, "fAimUp", aimUp);
             speed = (std::max)(Float(S, "fSpeed", speed), 500.0f);
             range = Float(S, "fRange", range);
             dropGravity = Float(S, "fDropGravity", dropGravity);
             dropKeep = Float(S, "fDropKeep", dropKeep);
             dropDecay = (std::max)(Float(S, "fDropDecay", dropDecay), 0.01f);
-            maxDropDepth = Float(S, "fMaxDropDepth", maxDropDepth);
             maxDropTime = Float(S, "fMaxDropTime", maxDropTime);
-            anchorAhead = Float(S, "fAnchorAhead", anchorAhead);
-            minPull = Float(S, "fMinPull", minPull);
-            fullTravel = Float(S, "fFullTravel", fullTravel);
-            const auto t = Str(S, "sTiers", "");
-            if (!t.empty()) {
-                tiers.clear();
-                std::string cur;
-                for (char c : t + ",") {
-                    if (c == ',') {
-                        try {
-                            if (!cur.empty()) {
-                                tiers.push_back(std::stof(cur));
-                            }
-                        } catch (...) {
-                        }
-                        cur.clear();
-                    } else if (c != ' ') {
-                        cur += c;
-                    }
-                }
-            }
-            faceAnchor = Bool(S, "bFaceAnchor", faceAnchor);
             pullLaunch = Float(S, "fPullLaunch", pullLaunch);
             pullRelease = Float(S, "fPullRelease", pullRelease);
             pullBack = Float(S, "fPullBack", pullBack);
-            missLaunch = Float(S, "fMissLaunch", missLaunch);
-            missRelease = Float(S, "fMissRelease", missRelease);
-            missBack = Float(S, "fMissBack", missBack);
             pullStartEvent = Str(S, "sPullStartEvent", pullStartEvent);
-            missStartEvent = Str(S, "sMissStartEvent", missStartEvent);
             startFallback = Float(S, "fStartFallback", startFallback);
             hookLog = Bool(S, "bLog", hookLog);
-            logger::info("[钩爪] 判定 {}，木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，分档 {} 个，转身 {}", hookAim, hookPuppet, speed,
-                range, dropGravity, tiers.size(), faceAnchor);
+            logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
+                aimAhead);
         }
     }
 

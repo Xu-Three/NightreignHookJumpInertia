@@ -7,7 +7,7 @@ set_xmakever("3.0.0")
 includes("lib/commonlibsse-ng")
 
 set_project("NightreignWylderSkills")
-set_version("3.8.1")
+set_version("3.9.0")
 set_license("MIT")
 
 set_languages("c++23")

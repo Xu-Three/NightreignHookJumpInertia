@@ -1,6 +1,7 @@
 // 追踪者技艺（NightreignWylderSkills）SKSE 插件。
 // 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2（钩爪跳惯性 Carry、空中打桩爆炸冲量 Blast）并入，
 //        新增钩爪射击命中判定（HookAim）与钩索两端贴合（HookRope）。
+// 3.9.0：撤回准心 / 转身 / 分档 / 未命中，钩爪按角色朝向直接发射（直线后下落），只保留木偶钩爪 / 钩索驱动。
 // 3.8.1：施放判定（含转身 SetHeading / 写图变量）从效果施加事件挪到主线程任务（连续使用后角色被拉回旧起点）。
 // 3.8.0：钩爪朝准心发射 + 抛射物模拟（HookAim），飞行钩爪 / 钩索改由插件驱动木偶节点（HookPuppet，取代 HookRope）。
 #include "Carry.h"
@@ -10,7 +11,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "3.8.1";
+    constexpr auto kVersion = "3.9.0";
 
     void SetupLog()
     {
