@@ -1,14 +1,15 @@
 // 追踪者技艺（NightreignWylderSkills）SKSE 插件。
 // 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2（钩爪跳惯性 Carry、空中打桩爆炸冲量 Blast）并入，
 //        新增钩爪射击命中判定（HookAim）与钩索两端贴合（HookRope）。
+// 3.8.0：钩爪朝准心发射 + 抛射物模拟（HookAim），飞行钩爪 / 钩索改由插件驱动木偶节点（HookPuppet，取代 HookRope）。
 #include "Carry.h"
 #include "HookAim.h"
-#include "HookRope.h"
+#include "HookPuppet.h"
 #include "Settings.h"
 
 namespace
 {
-    constexpr auto kVersion = "3.7.0";
+    constexpr auto kVersion = "3.8.0";
 
     void SetupLog()
     {
@@ -38,6 +39,7 @@ namespace
             if (Settings::enabled) {
                 Carry::OnGameLoaded();
             }
+            HookAim::OnGameLoaded();
             break;
         default:
             break;
@@ -58,8 +60,8 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
     if (Settings::enabled) {
         Carry::Install();
     }
-    if (Settings::hookRope) {
-        HookRope::Install();
+    if (Settings::hookPuppet) {
+        HookPuppet::Install();
     }
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     return true;

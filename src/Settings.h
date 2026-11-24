@@ -30,20 +30,33 @@ namespace Settings
     inline float       blastMaxTime = 4.0f;
     inline std::vector<std::string> endEvents{ "JumpLand", "JumpLandDirectional", "attackStop" };
 
-    // ---- [Hook] 钩爪射击（HookAim.h / HookRope.h）----
-    inline bool       hookAim = true;          // 施放时射线判定命中 / 未命中，写 GLOB aimGlobalID（OAR 按它选自拉 / 未命中动作）
-    inline bool       hookRope = true;         // 每帧把钩索两端对到真实发射器口 / 钩爪头
-    inline RE::FormID markerID = 0xB08;        // 钩爪射击动作标记 MGEF（施放热键时由触发法术施加）
-    inline RE::FormID aimGlobalID = 0xB42;     // GLOB NWS_HookAim：0 未判定（没有本插件）/ 1 命中 / 2 未命中
-    // 射线：起点 = 角色位置 + 右 / 前 / 上偏移；方向 = 指向设计钩点（角色前方 anchorAhead、右 anchorRight、高 anchorUp），
-    //       长度 = 起点到设计钩点距离 × rayOvershoot（下坡时地面略低于设计钩点也能打到）
-    inline float originRight = 12.0f, originAhead = 40.0f, originUp = 110.0f;
-    inline float anchorRight = 12.5f, anchorAhead = 1475.0f, anchorUp = 9.5f;
-    inline float rayOvershoot = 1.25f;
-    inline float minHitDistance = 0.0f;        // 命中点水平距离小于此值仍算未命中（0 = 不限）
-    inline float activeTime = 3.0f;            // 标记施加后逐帧处理钩索的时长（秒）
-    inline float headBlendRadius = 400.0f;     // 钩爪头离发射器口这么近以内时，按距离把它平移到真实发射器口一侧（出膛 / 交接不脱节）
-    inline bool  hookLog = true;               // 每次施放记录判定结果与钩索端点偏差
+    // ---- [Hook] 钩爪射击（HookAim.h / HookPuppet.h，3.8.0）----
+    inline bool       hookAim = true;          // 施放时按准心模拟抛射物，写 GLOB aimGlobalID（1 命中 / 2 落空或太近）与 tierGlobalID
+    inline bool       hookPuppet = true;       // 逐帧驱动木偶钩爪头 / 钩索（NWS_PHead / NWS_PRope00~55）
+    inline RE::FormID markerID = 0xB08;        // 钩爪射击动作标记 MGEF
+    inline RE::FormID aimGlobalID = 0xB42;     // GLOB NWS_HookAim
+    inline RE::FormID tierGlobalID = 0xB46;    // GLOB NWS_HookTier（1~5 缩放档，6 = 原动作）
+    inline float mouthRight = 12.0f, mouthAhead = 40.0f, mouthUp = 110.0f;   // 估计的出膛点（相对角色：右 / 前 / 上）
+    inline float aimRange = 3000.0f;           // 准心射线长度（从角色附近起算）
+    inline float speed = 7000.0f;              // 钩爪飞行速度（单位/s；2.7.0 设计约 7974）
+    inline float range = 1400.0f;              // 不受重力的直线距离（= 绳长上限的主体）
+    inline float dropGravity = 35000.0f;       // 超过直线距离后的“急速下落”重力（单位/s²）
+    inline float dropKeep = 0.3f;              // 下落段水平速度衰减到的比例
+    inline float dropDecay = 0.08f;            // 衰减用时（秒）
+    inline float maxDropDepth = 600.0f;        // 下落超过这么深还没碰到东西 = 落空（悬崖 / 水面外）
+    inline float maxDropTime = 0.3f;
+    inline float anchorAhead = 100.0f;         // 自拉停在钩点前多远（前冲 = 水平距离 − 此值）
+    inline float minPull = 200.0f;             // 前冲小于此值按落空处理（原地收回）
+    inline float fullTravel = 1375.0f;         // 原自拉动作前冲
+    inline std::vector<float> tiers{ 300.0f, 500.0f, 700.0f, 900.0f, 1100.0f };   // 档 1~5 的前冲
+    inline bool  faceAnchor = true;            // 施放时转身朝钩点（并锁 TDM 转向）
+    // 动作时间轴（秒，动作剪辑 0 s 起算）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
+    inline float pullLaunch = 0.20f, pullRelease = 1.18f, pullBack = 1.25f;
+    inline float missLaunch = 0.20f, missRelease = 0.45f, missBack = 0.80f;
+    inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解
+    inline std::string missStartEvent = "NWS_HookMissStart";   // 未命中剪辑 0 s 注解
+    inline float startFallback = 0.45f;        // 施放后这么久还没收到剪辑开始事件，就按此延迟对齐
+    inline bool  hookLog = true;
 
     void Load();
 }

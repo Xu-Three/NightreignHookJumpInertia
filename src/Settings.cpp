@@ -94,22 +94,55 @@ namespace Settings
         {
             constexpr auto S = "Hook";
             hookAim = Bool(S, "bAim", hookAim);
-            hookRope = Bool(S, "bRope", hookRope);
+            hookPuppet = Bool(S, "bPuppet", hookPuppet);
             markerID = Hex(S, "sMarkerFormID", markerID);
             aimGlobalID = Hex(S, "sAimGlobalFormID", aimGlobalID);
-            originRight = Float(S, "fOriginRight", originRight);
-            originAhead = Float(S, "fOriginAhead", originAhead);
-            originUp = Float(S, "fOriginUp", originUp);
-            anchorRight = Float(S, "fAnchorRight", anchorRight);
+            tierGlobalID = Hex(S, "sTierGlobalFormID", tierGlobalID);
+            mouthRight = Float(S, "fMouthRight", mouthRight);
+            mouthAhead = Float(S, "fMouthAhead", mouthAhead);
+            mouthUp = Float(S, "fMouthUp", mouthUp);
+            aimRange = Float(S, "fAimRange", aimRange);
+            speed = (std::max)(Float(S, "fSpeed", speed), 500.0f);
+            range = Float(S, "fRange", range);
+            dropGravity = Float(S, "fDropGravity", dropGravity);
+            dropKeep = Float(S, "fDropKeep", dropKeep);
+            dropDecay = (std::max)(Float(S, "fDropDecay", dropDecay), 0.01f);
+            maxDropDepth = Float(S, "fMaxDropDepth", maxDropDepth);
+            maxDropTime = Float(S, "fMaxDropTime", maxDropTime);
             anchorAhead = Float(S, "fAnchorAhead", anchorAhead);
-            anchorUp = Float(S, "fAnchorUp", anchorUp);
-            rayOvershoot = (std::max)(Float(S, "fRayOvershoot", rayOvershoot), 1.0f);
-            minHitDistance = Float(S, "fMinHitDistance", minHitDistance);
-            activeTime = Float(S, "fActiveTime", activeTime);
-            headBlendRadius = Float(S, "fHeadBlendRadius", headBlendRadius);
+            minPull = Float(S, "fMinPull", minPull);
+            fullTravel = Float(S, "fFullTravel", fullTravel);
+            const auto t = Str(S, "sTiers", "");
+            if (!t.empty()) {
+                tiers.clear();
+                std::string cur;
+                for (char c : t + ",") {
+                    if (c == ',') {
+                        try {
+                            if (!cur.empty()) {
+                                tiers.push_back(std::stof(cur));
+                            }
+                        } catch (...) {
+                        }
+                        cur.clear();
+                    } else if (c != ' ') {
+                        cur += c;
+                    }
+                }
+            }
+            faceAnchor = Bool(S, "bFaceAnchor", faceAnchor);
+            pullLaunch = Float(S, "fPullLaunch", pullLaunch);
+            pullRelease = Float(S, "fPullRelease", pullRelease);
+            pullBack = Float(S, "fPullBack", pullBack);
+            missLaunch = Float(S, "fMissLaunch", missLaunch);
+            missRelease = Float(S, "fMissRelease", missRelease);
+            missBack = Float(S, "fMissBack", missBack);
+            pullStartEvent = Str(S, "sPullStartEvent", pullStartEvent);
+            missStartEvent = Str(S, "sMissStartEvent", missStartEvent);
+            startFallback = Float(S, "fStartFallback", startFallback);
             hookLog = Bool(S, "bLog", hookLog);
-            logger::info("[钩爪] 判定 {}，钩索 {}，标记 {:X}，全局 {:X}，钩点 前 {:.0f} 右 {:.0f} 高 {:.0f}，超出 ×{:.2f}", hookAim, hookRope,
-                markerID, aimGlobalID, anchorAhead, anchorRight, anchorUp, rayOvershoot);
+            logger::info("[钩爪] 判定 {}，木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，分档 {} 个，转身 {}", hookAim, hookPuppet, speed,
+                range, dropGravity, tiers.size(), faceAnchor);
         }
     }
 
