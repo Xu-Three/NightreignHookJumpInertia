@@ -13,6 +13,8 @@ namespace HookAim
         std::mutex         g_lock;
         Shot               g_shot;
         int                g_camAxis = -1;   // 镜头根节点哪一列是前方（自动判别，记一次日志）
+        std::atomic<DWORD> g_mainThread{ 0 };   // 3.8.1：主线程 ID（主线程任务里记下）
+        bool               g_threadLogged = false;
 
         struct Hit
         {
@@ -142,14 +144,14 @@ namespace HookAim
             return best + 1;
         }
 
-        void OnCast(RE::PlayerCharacter* a_player)
+        void OnCast(RE::PlayerCharacter* a_player, Clock::time_point a_eventTime)
         {
             Shot shot;
             {
                 std::lock_guard l(g_lock);
                 shot.serial = g_shot.serial + 1;
             }
-            shot.cast = Clock::now();
+            shot.cast = a_eventTime;   // 3.8.1：施放时刻 = 事件时刻（判定本身在随后的主线程任务里）
             const auto pos = a_player->GetPosition();
             RE::NiPoint3 camPos, fwd;
             float yaw = a_player->GetAngleZ();
@@ -195,9 +197,10 @@ namespace HookAim
             }
             if (Settings::hookLog) {
                 logger::info("[钩爪 #{}] {}：准心前方 ({:.2f}, {:.2f}, {:.2f})，瞄准点距 {:.0f}，飞行 {:.3f} s，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}，"
-                             "前冲 {:.0f} → 档 {}",
+                             "前冲 {:.0f} → 档 {}；角色 ({:.0f}, {:.0f}, {:.0f})，施放后 {:.3f} s 判定",
                     shot.serial, shot.pull ? "自拉" : (shot.hit ? "太近 → 原地收回" : "落空 → 原地收回"), fwd.x, fwd.y, fwd.z,
-                    (aimPt - pos).Length(), shot.tEnd, dist, shot.anchor.z - pos.z, layer, travel, tier);
+                    (aimPt - pos).Length(), shot.tEnd, dist, shot.anchor.z - pos.z, layer, travel, tier, pos.x, pos.y, pos.z,
+                    std::chrono::duration<float>(Clock::now() - shot.cast).count());
             }
             std::lock_guard l(g_lock);
             g_shot = std::move(shot);
@@ -219,9 +222,23 @@ namespace HookAim
                     return RE::BSEventNotifyControl::kContinue;
                 }
                 auto* player = RE::PlayerCharacter::GetSingleton();
-                if (player && a_event->target.get() == player) {
-                    OnCast(player);
+                if (!player || a_event->target.get() != player) {
+                    return RE::BSEventNotifyControl::kContinue;
                 }
+                // 3.8.1（用户：连续钩爪后角色被拉回之前几次自拉的起点）：本事件可能在 Papyrus 线程上发出（咒物由脚本 CostBBSpell 施放），
+                //   3.8.0 在这里直接 SetHeading（引擎 SetRotationZ，会把角色标记为“已移动”）、写图变量，与主线程的根位移并发。
+                //   改为：这里只排一个主线程任务，射线 / 全局变量 / 转身 / 锁转向都在主线程做（OAR 选动作在 0.2 s 后，来得及）。
+                const DWORD tid = GetCurrentThreadId();
+                if (!g_threadLogged) {
+                    g_threadLogged = true;
+                    logger::info("[钩爪] 标记施加事件所在线程：{}（{}）", tid == g_mainThread.load() ? "主线程" : "非主线程", tid);
+                }
+                const auto when = Clock::now();
+                SKSE::GetTaskInterface()->AddTask([when]() {
+                    if (auto* p = RE::PlayerCharacter::GetSingleton()) {
+                        OnCast(p, when);
+                    }
+                });
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -279,6 +296,7 @@ namespace HookAim
         if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) {
             holder->AddEventSink<RE::TESMagicEffectApplyEvent>(ApplySink::Get());
         }
+        g_mainThread = GetCurrentThreadId();   // kDataLoaded 消息在主线程发出
     }
 
     void OnGameLoaded()
