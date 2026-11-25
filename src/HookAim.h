@@ -37,4 +37,5 @@ namespace HookAim
     bool Get(Shot& a_out);   // 最近一次施放（已对齐开始时间；没收到事件时按 fStartFallback）；没有返回 false
     // 3.9.1：从 a_origin 按玩家当前朝向（指向设计钩点）模拟轨迹，填 a_io 的 origin / path / tEnd / hit / anchor（主线程调用）
     void Trace(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_origin, Shot& a_io);
+    std::uint32_t CurrentSerial();   // 最近一次施放序号（HookFacing 对照用）
 }

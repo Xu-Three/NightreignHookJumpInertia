@@ -49,6 +49,11 @@ namespace Settings
     inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解
     inline float startFallback = 0.45f;        // 施放后这么久还没收到剪辑开始事件，就按此延迟对齐
     inline bool  hookLog = true;
+    // 3.9.2 锁朝向（HookFacing.h）：施放时向 TDM 要偏航控制权，自拉剪辑开始后 lockUntil 秒释放
+    inline bool  lockFacing = true;
+    inline float lockUntil = 2.0f;
+    inline float lockMax = 3.0f;
+    inline std::vector<std::string> unlockEvents{ "NWS_HookJumpGo", "Bfco_AttackStartFX", "preHitFrame", "weaponSwing" };
 
     void Load();
 }

@@ -212,6 +212,12 @@ namespace HookAim
         }
     }
 
+    std::uint32_t CurrentSerial()
+    {
+        std::lock_guard l(g_lock);
+        return g_shot.serial;
+    }
+
     bool Get(Shot& a_out)
     {
         std::lock_guard l(g_lock);

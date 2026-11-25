@@ -1,5 +1,6 @@
 #include "HookPuppet.h"
 #include "HookAim.h"
+#include "HookFacing.h"
 #include "Settings.h"
 
 namespace HookPuppet
@@ -417,6 +418,7 @@ namespace HookPuppet
             static void thunk()
             {
                 func();
+                HookFacing::Update();   // 3.9.2：锁朝向到时释放
                 Compute();
                 Apply();
             }

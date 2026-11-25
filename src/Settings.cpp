@@ -113,6 +113,23 @@ namespace Settings
             pullStartEvent = Str(S, "sPullStartEvent", pullStartEvent);
             startFallback = Float(S, "fStartFallback", startFallback);
             hookLog = Bool(S, "bLog", hookLog);
+            lockFacing = Bool(S, "bLockFacing", lockFacing);
+            lockUntil = Float(S, "fLockUntil", lockUntil);
+            lockMax = Float(S, "fLockMax", lockMax);
+            if (const auto ev = Str(S, "sUnlockEvents", ""); !ev.empty()) {
+                unlockEvents.clear();
+                std::string cur;
+                for (char c : ev + ",") {
+                    if (c == ',') {
+                        if (!cur.empty()) {
+                            unlockEvents.push_back(cur);
+                        }
+                        cur.clear();
+                    } else if (c != ' ') {
+                        cur += c;
+                    }
+                }
+            }
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);
         }
