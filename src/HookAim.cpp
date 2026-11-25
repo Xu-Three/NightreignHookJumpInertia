@@ -98,34 +98,15 @@ namespace HookAim
             return false;
         }
 
-        void OnCast(RE::PlayerCharacter* a_player, Clock::time_point a_eventTime)
+        void OnCast(Clock::time_point a_eventTime)
         {
+            std::lock_guard l(g_lock);
             Shot shot;
-            {
-                std::lock_guard l(g_lock);
-                shot.serial = g_shot.serial + 1;
-            }
+            shot.serial = g_shot.serial + 1;
             shot.cast = a_eventTime;
-            const auto pos = a_player->GetPosition();
-            const float yaw = a_player->GetAngleZ();
-            const float s = std::sin(yaw), c = std::cos(yaw);   // 前方 = (sin, cos)，右方 = (cos, −sin)
-            auto at = [&](float a_right, float a_ahead, float a_up) {
-                return RE::NiPoint3(pos.x + c * a_right + s * a_ahead, pos.y - s * a_right + c * a_ahead, pos.z + a_up);
-            };
-            shot.origin = at(Settings::mouthRight, Settings::mouthAhead, Settings::mouthUp);
-            const auto dir = Normalize(at(Settings::aimRight, Settings::aimAhead, Settings::aimUp) - shot.origin);
-            int layer = -1;
-            shot.hit = Simulate(a_player, shot.origin, dir, shot, layer);
             shot.launch = Settings::pullLaunch;
             shot.release = Settings::pullRelease;
             shot.back = Settings::pullBack;
-            if (Settings::hookLog) {
-                const float hx = shot.anchor.x - pos.x, hy = shot.anchor.y - pos.y;
-                logger::info("[钩爪 #{}] 轨迹：飞行 {:.3f} s，{}，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}；角色 ({:.0f}, {:.0f}, {:.0f})", shot.serial,
-                    shot.tEnd, shot.hit ? "钩住" : "没碰到（停在空中）", std::sqrt(hx * hx + hy * hy), shot.anchor.z - pos.z, layer, pos.x, pos.y,
-                    pos.z);
-            }
-            std::lock_guard l(g_lock);
             g_shot = std::move(shot);
         }
 
@@ -148,13 +129,8 @@ namespace HookAim
                 if (!player || a_event->target.get() != player) {
                     return RE::BSEventNotifyControl::kContinue;
                 }
-                // 3.8.1：事件可能在 Papyrus 线程上发出，射线等放到主线程任务里做
-                const auto when = Clock::now();
-                SKSE::GetTaskInterface()->AddTask([when]() {
-                    if (auto* p = RE::PlayerCharacter::GetSingleton()) {
-                        OnCast(p, when);
-                    }
-                });
+                // 3.9.1：这里只记施放时间（不碰游戏状态，线程无关）；射线在出膛那一帧由 HookPuppet 在主线程调 Trace
+                OnCast(Clock::now());
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -215,6 +191,24 @@ namespace HookAim
         }
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             player->AddAnimationGraphEventSink(GraphSink::Get());
+        }
+    }
+
+    void Trace(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_origin, Shot& a_io)
+    {
+        const auto pos = a_player->GetPosition();
+        const float yaw = a_player->GetAngleZ();
+        const float s = std::sin(yaw), c = std::cos(yaw);   // 前方 = (sin, cos)，右方 = (cos, −sin)
+        const RE::NiPoint3 aim(pos.x + c * Settings::aimRight + s * Settings::aimAhead, pos.y - s * Settings::aimRight + c * Settings::aimAhead,
+            pos.z + Settings::aimUp);
+        a_io.origin = a_origin;
+        int layer = -1;
+        a_io.hit = Simulate(a_player, a_origin, Normalize(aim - a_origin), a_io, layer);
+        if (Settings::hookLog) {
+            const float hx = a_io.anchor.x - pos.x, hy = a_io.anchor.y - pos.y;
+            logger::info("[钩爪 #{}] 出膛轨迹：朝向 {:.1f}°，飞行 {:.3f} s，{}，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}；角色 ({:.0f}, {:.0f}, {:.0f})",
+                a_io.serial, yaw * 57.29578f, a_io.tEnd, a_io.hit ? "钩住" : "没碰到（停在空中）", std::sqrt(hx * hx + hy * hy),
+                a_io.anchor.z - pos.z, layer, pos.x, pos.y, pos.z);
         }
     }
 

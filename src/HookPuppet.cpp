@@ -34,6 +34,8 @@ namespace HookPuppet
             RE::NiMatrix3   launchRot{}, lastRot{}, relRot{};
             bool            hasPrevHand = false;
             HookAim::Clock::time_point prevTime{};
+            HookAim::Shot   traj;   // 3.9.1：出膛那一帧算的轨迹（起点 = 真实出膛点、方向 = 此刻朝向）
+            float           launchYaw = 0.0f;
         };
 
         struct Write
@@ -305,20 +307,19 @@ namespace HookPuppet
             const float tau = t - s.launch;
             if (!g_track.launched) {
                 g_track.launched = true;
-                g_track.offset = r.launch->world.translate - s.origin;
                 g_track.launchRot = r.launch->world.rotate;
-                if (Settings::hookLog) {
-                    logger::info("[钩爪 #{}] 出膛：真实出膛点 − 估计 {:.0f}，钩点 {}", s.serial, g_track.offset.Length(), s.hit ? "钩住" : "停在空中");
-                }
+                g_track.traj = s;
+                HookAim::Trace(player, r.launch->world.translate, g_track.traj);
+                g_track.launchYaw = player->GetAngleZ();
             }
+            const auto& tr = g_track.traj;
             RE::NiPoint3 pos;
             RE::NiMatrix3 rot;
             const auto hand = r.handover->world.translate;
             if (t < s.release) {
-                const float fade = s.tEnd > 1e-4f ? (std::max)(0.0f, 1.0f - tau / s.tEnd) : 0.0f;
-                pos = PathAt(s, tau) + g_track.offset * fade;
+                pos = PathAt(tr, tau);
                 const float d = 1.0f / 120.0f;
-                auto dir = PathAt(s, (std::min)(tau, s.tEnd - d) + d) - PathAt(s, (std::min)(tau, s.tEnd - d));
+                auto dir = PathAt(tr, (std::min)(tau, tr.tEnd - d) + d) - PathAt(tr, (std::min)(tau, tr.tEnd - d));
                 if (dir.Length() < 1e-3f) {
                     rot = g_track.lastRot;
                 } else {
@@ -389,7 +390,8 @@ namespace HookPuppet
             }
             if (Settings::hookLog && !g_track.logged && t >= s.release) {
                 g_track.logged = true;
-                logger::info("[钩爪 #{}] 松钩：钩爪头离交接点 {:.0f}，绳长 {:.0f}（{} 节），木偶实例 {} 个", s.serial, (hand - pos).Length(), L,
+                logger::info("[钩爪 #{}] 松钩：出膛后角色转了 {:.1f}°，钩爪头离交接点 {:.0f}，绳长 {:.0f}（{} 节），木偶实例 {} 个", s.serial,
+                    (player->GetAngleZ() - g_track.launchYaw) * 57.29578f, (hand - pos).Length(), L,
                     used, r.puppets.size());
             }
         }
