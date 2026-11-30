@@ -10,6 +10,10 @@
 //   3.9.1（用户：钩爪发射后角色稍微转向，钩爪方向与位移方向偏差）：施放时只记时间；轨迹改在出膛那一帧（剪辑 0.2 s）由 HookPuppet
 //     调 Trace 计算——起点 = 真实出膛点 NWS_LaunchPt，方向 = 此刻角色朝向（剪辑 0 s 起已由 PIE 锁住 TDM 转向，之后到 2.0 s 不再转）。
 //   3.7.0 / 3.8.0 的命中判定、准心、转身、分档、未命中撤下（结论见追踪者技艺 README「撤回准心与未命中（3.9.0）」）。
+//   4.2.0（用户：钩爪朝镜头准心打，但不要 3.8.0 那种按热键后出动作卡顿）：
+//     动作标记 B08 只记施放时间；出膛帧（剪辑 0.2 s）由 HookPuppet 调 Trace：
+//       镜头前方 1 次射线取瞄点（fAimRange，未命中取 fRange）→ 发射器到瞄点 1 次射线取锚点；
+//       不再跑 240 Hz 逐段射线（3.8.0 卡顿来源）；钩爪视觉按两点直线飞。
 namespace HookAim
 {
     using Clock = std::chrono::steady_clock;
@@ -35,7 +39,7 @@ namespace HookAim
     void OnDataLoaded();     // 查找标记，注册效果施加事件
     void OnGameLoaded();     // 给玩家挂动画事件监听（剪辑开始事件）
     bool Get(Shot& a_out);   // 最近一次施放（已对齐开始时间；没收到事件时按 fStartFallback）；没有返回 false
-    // 3.9.1：从 a_origin 按玩家当前朝向（指向设计钩点）模拟轨迹，填 a_io 的 origin / path / tEnd / hit / anchor（主线程调用）
+    // 4.2.0：镜头 1 次 + 发射器到瞄点 1 次射线，填 a_io 的 origin / path / tEnd / hit / anchor（主线程调用）
     void Trace(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_origin, Shot& a_io);
     std::uint32_t CurrentSerial();   // 最近一次施放序号（HookFacing 对照用）
 }

@@ -5,8 +5,6 @@ namespace HookAim
 {
     namespace
     {
-        constexpr float kStep = 1.0f / 240.0f;
-
         RE::EffectSetting* g_marker = nullptr;
         std::mutex         g_lock;
         Shot               g_shot;
@@ -80,49 +78,6 @@ namespace HookAim
             out.point = a_from + (a_to - a_from) * out.fraction;
             out.layer = static_cast<int>(pick.rayOutput.rootCollidable->GetCollisionLayer());
             return out;
-        }
-
-        // 直线 range → 急速下落；碰到东西停在那里，fMaxDropTime 内没碰到停在空中
-        bool Simulate(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_origin, const RE::NiPoint3& a_dir, Shot& a_shot, int& a_layer)
-        {
-            a_shot.path.clear();
-            a_shot.path.push_back({ 0.0f, a_origin });
-            RE::NiPoint3 p = a_origin, v = a_dir * Settings::speed, vh0{};
-            float traveled = 0.0f, dropT = 0.0f, vz0 = 0.0f;
-            bool  drop = false;
-            for (float t = 0.0f; t < 1.5f; t += kStep) {
-                if (!drop && traveled >= Settings::range) {
-                    drop = true;
-                    vh0 = { v.x, v.y, 0.0f };
-                    vz0 = v.z;
-                }
-                if (drop) {
-                    dropT += kStep;
-                    const float keep = 1.0f - (1.0f - Settings::dropKeep) * (std::min)(1.0f, dropT / Settings::dropDecay);
-                    v = vh0 * keep;
-                    v.z = vz0 * keep - Settings::dropGravity * dropT;
-                }
-                const auto np = p + v * kStep;
-                const auto hit = Raycast(a_player, p, np);
-                if (hit.hit) {
-                    a_shot.tEnd = t + hit.fraction * kStep;
-                    a_shot.anchor = hit.point;
-                    a_shot.path.push_back({ a_shot.tEnd, hit.point });
-                    a_layer = hit.layer;
-                    return true;
-                }
-                if (!drop) {
-                    traveled += (np - p).Length();
-                }
-                p = np;
-                a_shot.path.push_back({ t + kStep, p });
-                if (drop && dropT > Settings::maxDropTime) {
-                    break;
-                }
-            }
-            a_shot.tEnd = a_shot.path.back().t;
-            a_shot.anchor = p;
-            return false;
         }
 
         void OnCast(Clock::time_point a_eventTime)
@@ -234,7 +189,8 @@ namespace HookAim
                 const auto from = camPos + fwd * (std::max)(0.0f, (chest - camPos).Dot(fwd));   // 从角色附近起算，不打到镜头与角色之间的东西
                 const auto to = from + fwd * Settings::aimRange;
                 const auto h = Raycast(a_player, from, to);
-                aim = h.hit ? h.point : to;
+                // 没命中（看天空 / 悬崖外）只用 fRange 1100，避免把玩家拉向 3000 外的空中
+                aim = h.hit ? h.point : from + fwd * Settings::range;
                 cameraAim = true;
             }
         }
@@ -243,9 +199,18 @@ namespace HookAim
             aim = { pos.x + c * Settings::aimRight + s * Settings::aimAhead,
                 pos.y - s * Settings::aimRight + c * Settings::aimAhead, pos.z + Settings::aimUp };
         }
+        // 4.2.0：不再在施放 / 出膛帧跑 240 Hz 逐段射线（3.8.0 卡顿来源）。
+        //   镜头 1 次射线取瞄点，发射器到瞄点再 1 次射线取锚点；钩爪视觉按两点直线飞过去。
         a_io.origin = a_origin;
-        int layer = -1;
-        a_io.hit = Simulate(a_player, a_origin, Normalize(aim - a_origin), a_io, layer);
+        a_io.path.clear();
+        const auto hookHit = Raycast(a_player, a_origin, aim);
+        a_io.anchor = hookHit.hit ? hookHit.point : aim;
+        a_io.hit = hookHit.hit;
+        const float distToAnchor = (a_io.anchor - a_origin).Length();
+        a_io.tEnd = std::clamp(distToAnchor / Settings::speed, 0.02f, 1.2f);
+        a_io.path.push_back({ 0.0f, a_origin });
+        a_io.path.push_back({ a_io.tEnd, a_io.anchor });
+        const int layer = hookHit.layer;
         if (Settings::hookLog) {
             const float hx = a_io.anchor.x - pos.x, hy = a_io.anchor.y - pos.y;
             logger::info("[钩爪 #{}] 出膛轨迹：{}，朝向 {:.1f}°，飞行 {:.3f} s，{}，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}；角色 ({:.0f}, {:.0f}, {:.0f})",
