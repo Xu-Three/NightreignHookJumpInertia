@@ -234,14 +234,16 @@ namespace HookPull
 
         void ProxyHook(RE::bhkCharacterController* a_this, const RE::hkVector4& a_vel)
         {
-            RE::hkVector4 v = a_vel;
+            RE::hkVector4 v;
+            v.quad = a_vel.quad;
             Apply(a_this, v);
             g_origProxy(a_this, v);
         }
 
         void RigidHook(RE::bhkCharacterController* a_this, const RE::hkVector4& a_vel)
         {
-            RE::hkVector4 v = a_vel;
+            RE::hkVector4 v;
+            v.quad = a_vel.quad;
             Apply(a_this, v);
             g_origRigid(a_this, v);
         }
@@ -258,7 +260,8 @@ namespace HookPull
             if (!player || player->GetCharController() != a_cc) {
                 return;
             }
-            RE::hkVector4 v = a_cc->outVelocity;
+            RE::hkVector4 v;
+            v.quad = a_cc->outVelocity.quad;
             Apply(a_cc, v);
             a_cc->outVelocity.quad = v.quad;
         }
