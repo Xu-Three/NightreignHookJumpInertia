@@ -33,8 +33,10 @@ namespace HookPull
         std::atomic<bool>  g_active{ false };
 
         using SetLinearVelocityFn = void (*)(RE::bhkCharacterController*, const RE::hkVector4&);
+        using SimulateFn = void (*)(RE::bhkCharacterState*, RE::bhkCharacterController*);
         SetLinearVelocityFn g_origProxy = nullptr;
         SetLinearVelocityFn g_origRigid = nullptr;
+        SimulateFn          g_origGround = nullptr;
 
         float Seconds(Clock::time_point a_from)
         {
@@ -239,6 +241,23 @@ namespace HookPull
             Apply(a_this, v);
             g_origRigid(a_this, v);
         }
+
+        // 兜底：地面状态算完本步速度后再写一次（同 Carry 挂空中 / 起跳状态的位置）。
+        // 若 SetLinearVelocityImpl 被别的系统随后覆盖，这一写能保证本步仍按拉拽速度移动。
+        void GroundHook(RE::bhkCharacterState* a_this, RE::bhkCharacterController* a_cc)
+        {
+            g_origGround(a_this, a_cc);
+            if (!g_active.load(std::memory_order_relaxed)) {
+                return;
+            }
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player || player->GetCharController() != a_cc) {
+                return;
+            }
+            RE::hkVector4 v = a_cc->outVelocity;
+            Apply(a_cc, v);
+            a_cc->outVelocity.quad = v.quad;
+        }
     }
 
     void Install()
@@ -253,7 +272,9 @@ namespace HookPull
         REL::Relocation<std::uintptr_t> rigidVtbl{ RE::VTABLE_bhkCharRigidBodyController[0] };
         g_origProxy = reinterpret_cast<SetLinearVelocityFn>(proxyVtbl.write_vfunc(kSetLinearVelocitySlot, ProxyHook));
         g_origRigid = reinterpret_cast<SetLinearVelocityFn>(rigidVtbl.write_vfunc(kSetLinearVelocitySlot, RigidHook));
-        logger::info("[拉拽] 已挂接 SetLinearVelocityImpl（proxy / rigidbody，槽 {:X}）", kSetLinearVelocitySlot);
+        REL::Relocation<std::uintptr_t> groundVtbl{ RE::VTABLE_bhkCharacterStateOnGround[0] };
+        g_origGround = reinterpret_cast<SimulateFn>(groundVtbl.write_vfunc(0x8, GroundHook));
+        logger::info("[拉拽] 已挂接 SetLinearVelocityImpl（proxy / rigidbody，槽 {:X}）与地面状态物理模拟（槽 8）", kSetLinearVelocitySlot);
     }
 
     void OnGameLoaded()
