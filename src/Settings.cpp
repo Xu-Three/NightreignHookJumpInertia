@@ -148,6 +148,11 @@ namespace Settings
             pullMaxTime = (std::max)(Float(S, "fPullMaxTime", pullMaxTime), pullMinTime);
             pullStopBefore = (std::max)(Float(S, "fPullStopBefore", pullStopBefore), 0.0f);
             pullArrive = (std::max)(Float(S, "fPullArrive", pullArrive), 1.0f);
+            // 4.1.0 钩爪跳交接
+            jumpHandoff = Bool(S, "bJumpHandoff", jumpHandoff);
+            jumpBlendTime = (std::max)(Float(S, "fJumpBlendTime", jumpBlendTime), 0.05f);
+            jumpHandoffTime = (std::max)(Float(S, "fJumpHandoffTime", jumpHandoffTime), jumpBlendTime + 0.02f);
+            jumpForwardSpeed = (std::max)(Float(S, "fJumpForwardSpeed", jumpForwardSpeed), 100.0f);
             pullEndEvents = List(S, "sPullEndEvents", pullEndEvents);
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);

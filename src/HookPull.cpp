@@ -26,6 +26,14 @@ namespace HookPull
             float                          speedMax = 1800.0f;
             float                          arrive = 5.0f;
             Clock::time_point              lastLog{};
+            // 4.1.0 钩爪跳交接：NWS_HookJumpGo 后按 jumpFrom → jumpSpeed 过渡，保持 jumpUntil 秒
+            bool                           jump = false;
+            Clock::time_point              jumpStart{};
+            float                          jumpFrom = 0.0f;
+            float                          jumpSpeed = 888.65f;
+            float                          jumpBlend = 0.283f;
+            float                          jumpUntil = 0.45f;
+            float                          jumpDirX = 0.0f, jumpDirY = 1.0f;
         };
 
         State              g_state;
@@ -123,6 +131,61 @@ namespace HookPull
         EndLocked(a_why);
     }
 
+    namespace
+    {
+        bool Jumping()
+        {
+            std::lock_guard l(g_lock);
+            return g_state.active && g_state.jump;
+        }
+
+        // 4.1.0：NWS_HookJumpGo 时进入钩爪跳水平交接。即使自拉已提前到达目标（active=false），
+        // 也从当前控制器水平速度开始过渡，保证钩爪跳始终有前冲。
+        bool BeginJump()
+        {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* cc = player ? player->GetCharController() : nullptr;
+            if (!player || !cc) {
+                return false;
+            }
+            RE::hkVector4 v;
+            cc->GetLinearVelocityImpl(v);
+            const float hx = v.quad.m128_f32[0], hy = v.quad.m128_f32[1];
+            const float from = std::sqrt(hx * hx + hy * hy) * kUnitsPerHavok;
+            const float yaw = player->GetAngleZ();
+            const auto now = Clock::now();
+            std::uint32_t serial = 0;
+            {
+                std::lock_guard l(g_lock);
+                if (!g_state.active) {
+                    serial = HookAim::CurrentSerial();
+                    g_state = State{};
+                    g_state.serial = serial;
+                    g_state.start = now;
+                } else {
+                    serial = g_state.serial;
+                }
+                g_state.controller = cc;
+                g_state.active = true;
+                g_state.jump = true;
+                g_state.jumpStart = now;
+                g_state.jumpFrom = from;
+                g_state.jumpSpeed = Settings::jumpForwardSpeed;
+                g_state.jumpBlend = Settings::jumpBlendTime;
+                g_state.jumpUntil = Settings::jumpHandoffTime;
+                g_state.jumpDirX = std::sin(yaw);
+                g_state.jumpDirY = std::cos(yaw);
+                g_state.lastLog = now;
+            }
+            g_active.store(true, std::memory_order_relaxed);
+            if (Settings::hookLog) {
+                logger::info("[拉拽 #{}] 钩爪跳交接：{:.0f} → {:.0f} 单位/s（{:.3f} s），保持到 {:.2f} s", serial, from,
+                    Settings::jumpForwardSpeed, Settings::jumpBlendTime, Settings::jumpHandoffTime);
+            }
+            return true;
+        }
+    }
+
     void Apply(RE::bhkCharacterController* a_cc, RE::hkVector4& a_io)
     {
         if (!g_active.load(std::memory_order_relaxed)) {
@@ -134,6 +197,10 @@ namespace HookPull
         RE::NiPoint3 target{};
         float startAt = 0.0f, endAt = 0.0f, speedMax = 0.0f, arrive = 0.0f;
         Clock::time_point lastLog{};
+        bool jump = false;
+        Clock::time_point jumpStart{};
+        float jumpFrom = 0.0f, jumpSpeed = 0.0f, jumpBlend = 0.0f, jumpUntil = 0.0f;
+        float jumpDirX = 0.0f, jumpDirY = 0.0f;
         {
             std::lock_guard l(g_lock);
             if (!g_state.active || g_state.controller != a_cc) {
@@ -147,16 +214,48 @@ namespace HookPull
             speedMax = g_state.speedMax;
             arrive = g_state.arrive;
             lastLog = g_state.lastLog;
+            jump = g_state.jump;
+            jumpStart = g_state.jumpStart;
+            jumpFrom = g_state.jumpFrom;
+            jumpSpeed = g_state.jumpSpeed;
+            jumpBlend = g_state.jumpBlend;
+            jumpUntil = g_state.jumpUntil;
+            jumpDirX = g_state.jumpDirX;
+            jumpDirY = g_state.jumpDirY;
         }
 
         const auto now = Clock::now();
+        float* q = a_io.quad.m128_f32;
+
+        if (jump) {
+            const float jt = std::chrono::duration<float>(now - jumpStart).count();
+            if (jt >= jumpUntil) {
+                End("钩爪跳交接完成");
+                return;
+            }
+            const float u = std::clamp(jt / jumpBlend, 0.0f, 1.0f);
+            const float speed = jumpFrom + (jumpSpeed - jumpFrom) * u * u * (3.0f - 2.0f * u);
+            q[0] = jumpDirX * speed / kUnitsPerHavok;
+            q[1] = jumpDirY * speed / kUnitsPerHavok;
+            if (Settings::hookLog && std::chrono::duration<float>(now - lastLog).count() >= 0.2f) {
+                {
+                    std::lock_guard l(g_lock);
+                    if (g_state.active && g_state.serial == serial) {
+                        g_state.lastLog = now;
+                    }
+                }
+                logger::info("[拉拽 #{}] 钩爪跳交接 {:.2f} s：水平 {:.0f} 单位/s（引擎竖直 {:.0f}）", serial, jt, speed,
+                    q[2] * kUnitsPerHavok);
+            }
+            return;
+        }
+
         const float t = std::chrono::duration<float>(now - start).count();
         if (t >= endAt) {
             End("到达时间");
             return;
         }
 
-        float* q = a_io.quad.m128_f32;
         if (t < startAt) {   // 钩爪还在飞 / 未命中判定前：清掉动作根位移残留（动作 HKX 已清零，双保险）
             q[0] = 0.0f;
             q[1] = 0.0f;
@@ -211,7 +310,7 @@ namespace HookPull
             RE::BSEventNotifyControl ProcessEvent(const RE::BSAnimationGraphEvent* a_event,
                 RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override
             {
-                if (!a_event || !a_event->tag.c_str() || !g_active.load(std::memory_order_relaxed)) {
+                if (!a_event || !a_event->tag.c_str()) {
                     return RE::BSEventNotifyControl::kContinue;
                 }
                 auto* player = RE::PlayerCharacter::GetSingleton();
@@ -219,8 +318,25 @@ namespace HookPull
                     return RE::BSEventNotifyControl::kContinue;
                 }
                 const std::string_view tag = a_event->tag.c_str();
+                if (tag == "NWS_HookJumpGo"sv) {   // 4.1.0：进入钩爪跳水平交接，不结束拉拽
+                    if (Settings::jumpHandoff && Settings::pullEnabled) {
+                        if (!BeginJump()) {
+                            End("钩爪跳交接失败");
+                        }
+                    } else {
+                        End("NWS_HookJumpGo");
+                    }
+                    return RE::BSEventNotifyControl::kContinue;
+                }
+                if (!g_active.load(std::memory_order_relaxed)) {
+                    return RE::BSEventNotifyControl::kContinue;
+                }
                 if (tag == "NWS_HookPullStart"sv) {
                     return RE::BSEventNotifyControl::kContinue;   // 剪辑开始
+                }
+                // 钩爪跳剪辑自身在 0.10 s 会发 attackStop；交接期间忽略它，由 fJumpHandoffTime 结束
+                if (Jumping() && tag == "attackStop"sv) {
+                    return RE::BSEventNotifyControl::kContinue;
                 }
                 for (const auto& e : Settings::pullEndEvents) {
                     if (tag == e) {

@@ -53,7 +53,9 @@ namespace Settings
     inline bool  lockFacing = true;
     inline float lockUntil = 2.0f;
     inline float lockMax = 3.0f;
-    inline std::vector<std::string> unlockEvents{ "NWS_HookJumpGo", "Bfco_AttackStartFX", "preHitFrame", "weaponSwing" };
+    // Bfco_AttackStartFX / preHitFrame / weaponSwing 是自拉动作自身（冲刺重击）发出的，不是派生攻击信号；
+    // 放进解锁 / 结束列表会在 0.23~0.33 s 把拉拽和锁朝向提前结束（4.0.0 实测）。只保留专用事件与受击。
+    inline std::vector<std::string> unlockEvents{ "NWS_HookJumpGo", "staggerStart" };
     // 4.0.0 C 方案原型（HookPull.h）：动作根位移清零，插件按钩爪锚点驱动玩家。
     //   bPull=1 时自拉距离 = 钩点水平距离 − fPullStopBefore（不再是固定 1375）；只做水平拉拽。
     inline bool  pullEnabled = true;
@@ -65,8 +67,13 @@ namespace Settings
     inline float pullMaxTime = 1.45f;        // 长距离最多拉多久（秒）
     inline float pullStopBefore = 100.0f;    // 停在钩点前多少单位（同源动作“钩点 − 100”）
     inline float pullArrive = 5.0f;          // 距目标小于此值视为到达
-    inline std::vector<std::string> pullEndEvents{ "NWS_HookJumpGo", "Bfco_AttackStartFX", "preHitFrame", "weaponSwing",
-        "staggerStart", "attackStop" };
+    // 4.1.0：钩爪跳水平交接。NWS_HookJumpGo 后不再结束拉拽，而是把水平速度从当前值 smoothstep 到
+    //   源跳跃前冲 888.65，保持到起跳段结束（0.45 s），消除注动动作入场 0.1 s 的空档与 7 档速度不匹配。
+    inline bool  jumpHandoff = true;
+    inline float jumpBlendTime = 0.283f;
+    inline float jumpHandoffTime = 0.45f;
+    inline float jumpForwardSpeed = 888.65f;
+    inline std::vector<std::string> pullEndEvents{ "staggerStart", "attackStop" };
 
     void Load();
 }

@@ -1,6 +1,8 @@
 // 追踪者技艺（NightreignWylderSkills）SKSE 插件。
 // 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2（钩爪跳惯性 Carry、空中打桩爆炸冲量 Blast）并入，
 //        新增钩爪射击命中判定（HookAim）与钩索两端贴合（HookRope）。
+// 4.1.0：钩爪跳水平交接——NWS_HookJumpGo 后 HookPull 不结束，把水平速度从当前自拉速度 smoothstep 到 888.65，
+//        保持到起跳段结束；HookJumpRise 根位移清零，单段动作，删除 7 档。
 // 4.0.0：C 方案原型——自拉动作根位移清零，插件（HookPull）按钩爪实际命中点驱动玩家位移；
 //        前冲距离不再固定 1375，打在近处墙上只拉近处。动作、施放链、木偶钩爪 / 钩索不变。
 // 3.9.2：锁朝向改用 TDM 模组接口 RequestYawControl（HookFacing）；TDM_LockRotation 图变量实测锁不住。
@@ -17,7 +19,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "4.0.0";
+    constexpr auto kVersion = "4.1.0";
 
     void SetupLog()
     {
