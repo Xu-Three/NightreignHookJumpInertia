@@ -143,13 +143,16 @@ namespace Settings
             pullStart = (std::max)(Float(S, "fPullStart", pullStart), 0.0f);
             pullEnd = (std::max)(Float(S, "fPullEnd", pullEnd), pullStart + 0.05f);
             pullSpeedMax = (std::max)(Float(S, "fPullSpeedMax", pullSpeedMax), 100.0f);
+            pullSpeedNominal = (std::max)(Float(S, "fPullSpeedNominal", pullSpeedNominal), 100.0f);
+            pullMinTime = (std::max)(Float(S, "fPullMinTime", pullMinTime), 0.1f);
+            pullMaxTime = (std::max)(Float(S, "fPullMaxTime", pullMaxTime), pullMinTime);
             pullStopBefore = (std::max)(Float(S, "fPullStopBefore", pullStopBefore), 0.0f);
             pullArrive = (std::max)(Float(S, "fPullArrive", pullArrive), 1.0f);
             pullEndEvents = List(S, "sPullEndEvents", pullEndEvents);
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);
-            logger::info("[拉拽] 启用 {}，剪辑 {:.2f}~{:.2f} s，最大 {:.0f} 单位/s，停在钩点前 {:.0f}（只水平拉）", pullEnabled,
-                pullStart, pullEnd, pullSpeedMax, pullStopBefore);
+            logger::info("[拉拽] 启用 {}，最晚 {:.2f} s 结束，名义 {:.0f} / 最大 {:.0f} 单位/s，用时 {:.2f}~{:.2f} s，停在钩点前 {:.0f}（只水平拉）",
+                pullEnabled, pullEnd, pullSpeedNominal, pullSpeedMax, pullMinTime, pullMaxTime, pullStopBefore);
         }
     }
 

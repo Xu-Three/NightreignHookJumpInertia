@@ -60,6 +60,9 @@ namespace Settings
     inline float pullStart = 0.45f;          // 剪辑开始后多久开始拉（钩爪出膛 + 命中）
     inline float pullEnd = 1.90f;            // 剪辑开始后多久到达（之后交给动作收招）
     inline float pullSpeedMax = 1800.0f;     // 最大拉拽速度（单位/s）
+    inline float pullSpeedNominal = 1000.0f; // 按行程估算拉拽用时的名义速度（单位/s）
+    inline float pullMinTime = 0.35f;        // 短距离最少拉多久（秒）
+    inline float pullMaxTime = 1.45f;        // 长距离最多拉多久（秒）
     inline float pullStopBefore = 100.0f;    // 停在钩点前多少单位（同源动作“钩点 − 100”）
     inline float pullArrive = 5.0f;          // 距目标小于此值视为到达
     inline std::vector<std::string> pullEndEvents{ "NWS_HookJumpGo", "Bfco_AttackStartFX", "preHitFrame", "weaponSwing",
