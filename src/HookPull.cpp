@@ -25,7 +25,6 @@ namespace HookPull
             float                          endAt = 1.90f;
             float                          speedMax = 1800.0f;
             float                          arrive = 5.0f;
-            bool                           hit = false;
             Clock::time_point              lastLog{};
         };
 
@@ -80,11 +79,11 @@ namespace HookPull
         }
         const float ux = dx / len, uy = dy / len;
         RE::NiPoint3 target{ anchor.x - ux * Settings::pullStopBefore, anchor.y - uy * Settings::pullStopBefore, pos.z };
-        if (Settings::pullVertical) {
-            target.z = anchor.z;
-        }
         const float tx = target.x - pos.x, ty = target.y - pos.y;
         const float travel = std::sqrt(tx * tx + ty * ty);
+        // 钩爪飞到锚点后再开始拉（近处墙 0.45 s，远处地面约 0.6 s），不早于 fPullStart
+        const float startAt = (std::max)(Settings::pullStart, a_shot.launch + a_shot.tEnd + 0.02f);
+        const float endAt = (std::max)(Settings::pullEnd, startAt + 0.05f);
 
         {
             std::lock_guard l(g_lock);
@@ -97,11 +96,10 @@ namespace HookPull
             g_state.start = a_shot.start;
             g_state.target = target;
             g_state.controller = cc;
-            g_state.startAt = Settings::pullStart;
-            g_state.endAt = (std::max)(Settings::pullEnd, Settings::pullStart + 0.05f);
+            g_state.startAt = startAt;
+            g_state.endAt = endAt;
             g_state.speedMax = Settings::pullSpeedMax;
             g_state.arrive = Settings::pullArrive;
-            g_state.hit = a_shot.hit;
             g_state.lastLog = Clock::now();
         }
         g_active.store(true, std::memory_order_relaxed);
@@ -109,7 +107,7 @@ namespace HookPull
             logger::info("[拉拽 #{}] 开始：钩点 ({:.0f}, {:.0f}, {:.0f})，{}；目标 ({:.0f}, {:.0f}, {:.0f})，水平行程 {:.0f}，"
                          "剪辑 {:.2f}~{:.2f} s，最大 {:.0f} 单位/s",
                 a_shot.serial, anchor.x, anchor.y, anchor.z, a_shot.hit ? "命中" : "未命中（空中钩点）",
-                target.x, target.y, target.z, travel, Settings::pullStart, Settings::pullEnd, Settings::pullSpeedMax);
+                target.x, target.y, target.z, travel, startAt, endAt, Settings::pullSpeedMax);
         }
     }
 

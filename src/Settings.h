@@ -62,7 +62,6 @@ namespace Settings
     inline float pullSpeedMax = 1800.0f;     // 最大拉拽速度（单位/s）
     inline float pullStopBefore = 100.0f;    // 停在钩点前多少单位（同源动作“钩点 − 100”）
     inline float pullArrive = 5.0f;          // 距目标小于此值视为到达
-    inline bool  pullVertical = false;       // 原型暂只水平拉；true 时目标高度取钩点
     inline std::vector<std::string> pullEndEvents{ "NWS_HookJumpGo", "Bfco_AttackStartFX", "preHitFrame", "weaponSwing",
         "staggerStart", "attackStop" };
 

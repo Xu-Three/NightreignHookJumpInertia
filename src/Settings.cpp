@@ -145,12 +145,11 @@ namespace Settings
             pullSpeedMax = (std::max)(Float(S, "fPullSpeedMax", pullSpeedMax), 100.0f);
             pullStopBefore = (std::max)(Float(S, "fPullStopBefore", pullStopBefore), 0.0f);
             pullArrive = (std::max)(Float(S, "fPullArrive", pullArrive), 1.0f);
-            pullVertical = Bool(S, "bPullVertical", pullVertical);
             pullEndEvents = List(S, "sPullEndEvents", pullEndEvents);
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);
-            logger::info("[拉拽] 启用 {}，剪辑 {:.2f}~{:.2f} s，最大 {:.0f} 单位/s，停在钩点前 {:.0f}，竖直 {}", pullEnabled, pullStart,
-                pullEnd, pullSpeedMax, pullStopBefore, pullVertical);
+            logger::info("[拉拽] 启用 {}，剪辑 {:.2f}~{:.2f} s，最大 {:.0f} 单位/s，停在钩点前 {:.0f}（只水平拉）", pullEnabled,
+                pullStart, pullEnd, pullSpeedMax, pullStopBefore);
         }
     }
 
