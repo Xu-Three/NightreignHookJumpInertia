@@ -23,7 +23,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "4.2.1";
+    constexpr auto kVersion = "4.2.2";
 
     void SetupLog()
     {
