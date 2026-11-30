@@ -115,6 +115,7 @@ namespace Settings
         {
             constexpr auto S = "Hook";
             hookPuppet = Bool(S, "bPuppet", hookPuppet);
+            skinHook = Bool(S, "bSkinHook", skinHook);
             markerID = Hex(S, "sMarkerFormID", markerID);
             mouthRight = Float(S, "fMouthRight", mouthRight);
             mouthAhead = Float(S, "fMouthAhead", mouthAhead);
@@ -157,8 +158,8 @@ namespace Settings
             jumpHandoffTime = (std::max)(Float(S, "fJumpHandoffTime", jumpHandoffTime), jumpBlendTime + 0.02f);
             jumpForwardSpeed = (std::max)(Float(S, "fJumpForwardSpeed", jumpForwardSpeed), 100.0f);
             pullEndEvents = List(S, "sPullEndEvents", pullEndEvents);
-            logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
-                aimAhead);
+            logger::info("[钩爪] 木偶 {}，源蒙皮 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, skinHook,
+                speed, range, dropGravity, aimAhead);
             logger::info("[拉拽] 启用 {}，最晚 {:.2f} s 结束，名义 {:.0f} / 最大 {:.0f} 单位/s，用时 {:.2f}~{:.2f} s，停在钩点前 {:.0f}（只水平拉）",
                 pullEnabled, pullEnd, pullSpeedNominal, pullSpeedMax, pullMinTime, pullMaxTime, pullStopBefore);
         }

@@ -9,6 +9,7 @@ namespace HookPuppet
     namespace
     {
         constexpr int   kSegments = 56;      // scripts\nightreign-skills\hook_ids.PUPPET_SEGMENTS
+        constexpr int   kSkinBorn = 74;      // 源包 02_GrapplingHook：Born00~73
         constexpr float kSegLen = 32.0f;     // hook_rope.ROPE_SEG_LEN
         constexpr float kHidden = 0.001f;    // hook_rope.HIDDEN
         constexpr float kTurnTime = 0.05f;   // 出膛后转向飞行方向的时间（hook_ids.HOOK_TURN_TIME）
@@ -19,6 +20,17 @@ namespace HookPuppet
             std::array<RE::NiAVObject*, kSegments> segs{};
         };
 
+        // 4.2.1 Phase 0：源包蒙皮实例（NWS_HookMount 下保留源根 + 76 根 skin 骨）
+        struct Skin
+        {
+            RE::NiAVObject*                      root = nullptr;
+            RE::NiAVObject*                      body = nullptr;
+            RE::NiAVObject*                      shape = nullptr;
+            std::array<RE::NiAVObject*, kSkinBorn> born{};
+            RE::NiAVObject*                      end = nullptr;
+            bool valid() const { return root && born[0] && end; }
+        };
+
         struct Refs
         {
             RE::NiAVObject*             ropeRoot = nullptr;
@@ -26,6 +38,7 @@ namespace HookPuppet
             RE::NiAVObject*             handover = nullptr;
             std::vector<RE::NiAVObject*> headRest;
             std::vector<Puppet>         puppets;
+            std::vector<Skin>           skins;
         };
 
         struct Track   // 每次施放的运行状态（序号变了就重置）
@@ -38,6 +51,11 @@ namespace HookPuppet
             HookAim::Clock::time_point prevTime{};
             HookAim::Shot   traj;   // 3.9.1：出膛那一帧算的轨迹（起点 = 真实出膛点、方向 = 此刻朝向）
             float           launchYaw = 0.0f;
+            // 4.2.1 Phase 0：源蒙皮骨链的基准旋转 / 缩放（第一次看到 NWS_HookMount 时取）
+            bool            skinBaseSet = false;
+            RE::NiMatrix3   skinRot{};
+            float           skinScale = 1.0f;
+            RE::NiAVObject* skinShape = nullptr;
         };
 
         struct Write
@@ -210,11 +228,69 @@ namespace HookPuppet
             Put(a_obj, w);
         }
 
+        void HideSkin(const Skin& a_sk)
+        {
+            Hide(a_sk.body);
+            for (auto* b : a_sk.born) {
+                Hide(b);
+            }
+            Hide(a_sk.end);
+        }
+
+        void HideSkins(const Refs& a_r)
+        {
+            for (const auto& sk : a_r.skins) {
+                HideSkin(sk);
+            }
+        }
+
+        // 第一次看到源蒙皮时取骨链基准：源 NIF 的 Born 骨只做平移，旋转 / 缩放保持根节点即可。
+        void CaptureSkinBase(const Skin& a_sk)
+        {
+            if (g_track.skinBaseSet || !a_sk.born[0]) {
+                return;
+            }
+            g_track.skinRot = a_sk.born[0]->world.rotate;
+            g_track.skinScale = a_sk.born[0]->world.scale > 1e-6f ? a_sk.born[0]->world.scale : 1.0f;
+            g_track.skinShape = a_sk.shape;
+            g_track.skinBaseSet = true;
+        }
+
         Refs Collect(RE::NiAVObject* a_root)
         {
             Refs r;
             RE::BSVisit::TraverseScenegraphObjects(a_root, [&](RE::NiAVObject* a_obj) {
                 const std::string_view n = a_obj->name.c_str() ? a_obj->name.c_str() : "";
+                // 4.2.1 Phase 0：源蒙皮实例。一个 NWS_HookMount 下挂着源根 MechanicalSpace_02 与 76 根 skin 骨；
+                //   每次遇到新的挂载根就开一个实例，后面的 Born/BoneEnd 归属它（钩爪特效 3 s，允许叠 2~3 个）。
+                if (n == "NWS_HookMount") {
+                    r.skins.push_back({});
+                    r.skins.back().root = a_obj;
+                    return RE::BSVisit::BSVisitControl::kContinue;
+                }
+                constexpr std::string_view kBorn = "Mechanical_02__Born";
+                if (n.size() == kBorn.size() + 2 && n.starts_with(kBorn) && std::isdigit(static_cast<unsigned char>(n[kBorn.size()])) &&
+                    std::isdigit(static_cast<unsigned char>(n[kBorn.size() + 1]))) {
+                    const int k = (n[kBorn.size()] - '0') * 10 + (n[kBorn.size() + 1] - '0');
+                    if (k < kSkinBorn && !r.skins.empty()) {
+                        r.skins.back().born[k] = a_obj;
+                    }
+                    return RE::BSVisit::BSVisitControl::kContinue;
+                }
+                if (!r.skins.empty()) {
+                    if (n == "Mechanical_02__BoneEnd") {
+                        r.skins.back().end = a_obj;
+                        return RE::BSVisit::BSVisitControl::kContinue;
+                    }
+                    if (n == "Mechanical_02__Body") {
+                        r.skins.back().body = a_obj;
+                        return RE::BSVisit::BSVisitControl::kContinue;
+                    }
+                    if (n == "02_GrapplingHook") {
+                        r.skins.back().shape = a_obj;
+                        return RE::BSVisit::BSVisitControl::kContinue;
+                    }
+                }
                 if (!n.starts_with("NWS_")) {
                     return RE::BSVisit::BSVisitControl::kContinue;
                 }
@@ -268,10 +344,67 @@ namespace HookPuppet
             }
         }
 
+        // 4.2.1 Phase 0：源蒙皮骨链直线版。
+        //   发射器口 S → 钩爪头 E，Born00~73 均匀分布，BoneEnd 在 E；Body 留在 S。
+        //   源 NIF 的所有 Born 骨只有平移，旋转保持源根即可；先验证蒙皮能跟骨链连续变形，再在 4.3.0 做样条 / 收回混合。
+        void ComputeSkin(const HookAim::Shot& a_s, float a_t, const Refs& a_r)
+        {
+            if (a_r.skins.empty()) {
+                return;
+            }
+            const auto& sk = a_r.skins.back();
+            if (!sk.valid() || !a_r.ropeRoot) {
+                HideSkin(sk);
+                return;
+            }
+            CaptureSkinBase(sk);
+            if (a_t >= a_s.release) {
+                if (Settings::hookLog && !g_track.logged) {
+                    g_track.logged = true;
+                    const auto S = a_r.ropeRoot->world.translate;
+                    const auto E = PathAt(g_track.traj, a_s.release - a_s.launch);
+                    logger::info("[钩爪 #{}] 源蒙皮松钩：骨链 {} 根 + BoneEnd，发射器口到钩头 {:.0f}，末端 ({:.0f}, {:.0f}, {:.0f})",
+                        a_s.serial, kSkinBorn, (E - S).Length(), E.x, E.y, E.z);
+                }
+                HideSkin(sk);
+                HidePuppets(a_r);
+                return;
+            }
+            // 旧实例只留最后一个；隐藏其余源蒙皮与木偶
+            for (std::size_t k = 0; k + 1 < a_r.skins.size(); ++k) {
+                HideSkin(a_r.skins[k]);
+            }
+            HidePuppets(a_r);
+            for (auto* h : a_r.headRest) {
+                Hide(h);
+            }
+            const auto S = a_r.ropeRoot->world.translate;
+            const auto E = PathAt(g_track.traj, a_t - a_s.launch);
+            const auto v = E - S;
+            const float L = v.Length();
+            const auto dir = Normalize(v);
+            RE::NiTransform w;
+            w.rotate = g_track.skinRot;
+            w.scale = g_track.skinScale;
+            w.translate = S;
+            Put(sk.body, w);
+            for (int i = 0; i < kSkinBorn; ++i) {
+                if (!sk.born[i]) {
+                    continue;
+                }
+                w.translate = S + dir * (L * (static_cast<float>(i) / static_cast<float>(kSkinBorn)));
+                Put(sk.born[i], w);
+            }
+            w.translate = E;
+            Put(sk.end, w);
+            g_track.skinShape = sk.shape;
+        }
+
         void Compute()
         {
             g_writes.clear();
-            if (!Settings::hookPuppet) {
+            g_track.skinShape = nullptr;
+            if (!Settings::hookPuppet && !Settings::skinHook) {
                 return;
             }
             HookAim::Shot s;
@@ -293,18 +426,21 @@ namespace HookPuppet
                 return;
             }
             const auto r = Collect(root3D);
+            const bool skinAvailable = Settings::skinHook && !r.skins.empty() && r.skins.back().valid();
+            const Skin* skin = skinAvailable ? &r.skins.back() : nullptr;
+            if (skin) {
+                CaptureSkinBase(*skin);   // 出膛前也要先取基准，之后 HideSkin 只压骨头，不动挂载根
+            }
             if (t >= s.back || t > 4.0f) {
                 HidePuppets(r);
+                HideSkins(r);
                 g_track.done = true;
                 return;
             }
-            if (t < s.launch || r.puppets.empty() || !r.ropeRoot || !r.launch || !r.handover) {
+            if (t < s.launch || !r.ropeRoot || !r.launch || (!skin && !r.handover)) {
                 HidePuppets(r);
+                HideSkins(r);
                 return;
-            }
-            // 飞行期间发射器里的收纳钩爪头不显示（钩爪已射出）
-            for (auto* h : r.headRest) {
-                Hide(h);
             }
             const float tau = t - s.launch;
             if (!g_track.launched) {
@@ -323,6 +459,18 @@ namespace HookPuppet
                 }
                 // 4.0.0 C 方案：用同一个锚点开始插件拉拽（动作根位移已在构建时清零）
                 HookPull::Begin(player, g_track.traj);
+            }
+            if (skin) {
+                ComputeSkin(s, t, r);
+                return;
+            }
+            if (r.puppets.empty()) {
+                HidePuppets(r);
+                return;
+            }
+            // 飞行期间发射器里的收纳钩爪头不显示（钩爪已射出）
+            for (auto* h : r.headRest) {
+                Hide(h);
             }
             const auto& tr = g_track.traj;
             RE::NiPoint3 pos;
@@ -413,6 +561,9 @@ namespace HookPuppet
             for (auto& w : g_writes) {
                 w.object->local = w.local;
                 w.object->world = w.world;
+            }
+            if (g_track.skinShape) {
+                g_track.skinShape->UpdateWorldBound();   // 蒙皮网格的包围体不跟骨头自动刷新，手动更新防剔除
             }
             for (auto& w : g_writes) {
                 for (auto* o = w.object; o; o = o->parent) {
