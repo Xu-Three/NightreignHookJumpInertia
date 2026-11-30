@@ -1,6 +1,8 @@
 // 追踪者技艺（NightreignWylderSkills）SKSE 插件。
 // 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2（钩爪跳惯性 Carry、空中打桩爆炸冲量 Blast）并入，
 //        新增钩爪射击命中判定（HookAim）与钩索两端贴合（HookRope）。
+// 4.2.1：源蒙皮骨链 Phase 0——HookPuppet 收集源包 02_GrapplingHook 的 Born00~73 + BoneEnd，出膛到松钩期间
+//        把骨链摆成发射器口到钩爪头直线；找不到源骨时退回木偶。
 // 4.2.0：镜头准心锚点——HookAim::Trace 从镜头前方打射线取锚点，出膛帧用 TDM SetPlayerYaw 转向锚点；
 //        插件仍按锚点拉，角色朝向只影响动画。
 // 4.1.0：钩爪跳水平交接——NWS_HookJumpGo 后 HookPull 不结束，把水平速度从当前自拉速度 smoothstep 到 888.65，
@@ -21,7 +23,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "4.2.0";
+    constexpr auto kVersion = "4.2.1";
 
     void SetupLog()
     {
@@ -79,7 +81,7 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
         Carry::Install();
     }
     HookPull::Install();   // 4.0.0：SetLinearVelocityImpl 拉拽（需要在 Settings::Load 之后）
-    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled) {   // 主循环帧钩子同时驱动木偶 / 锁朝向 / 触发 Trace
+    if (Settings::hookPuppet || Settings::skinHook || Settings::lockFacing || Settings::pullEnabled) {   // 主循环帧钩子同时驱动木偶 / 源蒙皮 / 锁朝向 / 触发 Trace
         HookPuppet::Install();
     }
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
