@@ -460,7 +460,7 @@ namespace HookPuppet
             if (skin) {
                 CaptureSkinBase(*skin);   // 出膛前也要先取基准，之后 HideSkin 只压骨头，不动挂载根
             }
-            if (Settings::hookLog && !g_track.diag) {
+            if (Settings::hookLog && !g_track.diag && t >= s.launch) {
                 g_track.diag = true;
                 std::string names;
                 for (std::size_t i = 0; i < r.names.size() && i < 16; ++i) {
