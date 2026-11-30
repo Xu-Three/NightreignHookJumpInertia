@@ -1,6 +1,7 @@
 #include "HookPuppet.h"
 #include "HookAim.h"
 #include "HookFacing.h"
+#include "HookPull.h"
 #include "Settings.h"
 
 namespace HookPuppet
@@ -312,6 +313,8 @@ namespace HookPuppet
                 g_track.traj = s;
                 HookAim::Trace(player, r.launch->world.translate, g_track.traj);
                 g_track.launchYaw = player->GetAngleZ();
+                // 4.0.0 C 方案：用同一个锚点开始插件拉拽（动作根位移已在构建时清零）
+                HookPull::Begin(player, g_track.traj);
             }
             const auto& tr = g_track.traj;
             RE::NiPoint3 pos;

@@ -54,6 +54,17 @@ namespace Settings
     inline float lockUntil = 2.0f;
     inline float lockMax = 3.0f;
     inline std::vector<std::string> unlockEvents{ "NWS_HookJumpGo", "Bfco_AttackStartFX", "preHitFrame", "weaponSwing" };
+    // 4.0.0 C 方案原型（HookPull.h）：动作根位移清零，插件按钩爪锚点驱动玩家。
+    //   bPull=1 时自拉距离 = 钩点水平距离 − fPullStopBefore（不再是固定 1375）；只做水平拉拽。
+    inline bool  pullEnabled = true;
+    inline float pullStart = 0.45f;          // 剪辑开始后多久开始拉（钩爪出膛 + 命中）
+    inline float pullEnd = 1.90f;            // 剪辑开始后多久到达（之后交给动作收招）
+    inline float pullSpeedMax = 1800.0f;     // 最大拉拽速度（单位/s）
+    inline float pullStopBefore = 100.0f;    // 停在钩点前多少单位（同源动作“钩点 − 100”）
+    inline float pullArrive = 5.0f;          // 距目标小于此值视为到达
+    inline bool  pullVertical = false;       // 原型暂只水平拉；true 时目标高度取钩点
+    inline std::vector<std::string> pullEndEvents{ "NWS_HookJumpGo", "Bfco_AttackStartFX", "preHitFrame", "weaponSwing",
+        "staggerStart", "attackStop" };
 
     void Load();
 }

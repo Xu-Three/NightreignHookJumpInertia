@@ -1,6 +1,8 @@
 // 追踪者技艺（NightreignWylderSkills）SKSE 插件。
 // 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2（钩爪跳惯性 Carry、空中打桩爆炸冲量 Blast）并入，
 //        新增钩爪射击命中判定（HookAim）与钩索两端贴合（HookRope）。
+// 4.0.0：C 方案原型——自拉动作根位移清零，插件（HookPull）按钩爪实际命中点驱动玩家位移；
+//        前冲距离不再固定 1375，打在近处墙上只拉近处。动作、施放链、木偶钩爪 / 钩索不变。
 // 3.9.2：锁朝向改用 TDM 模组接口 RequestYawControl（HookFacing）；TDM_LockRotation 图变量实测锁不住。
 // 3.9.1：钩爪轨迹改在出膛那一帧按（已锁住的）角色朝向、从真实出膛点计算，修钩爪方向与位移方向偏差。
 // 3.9.0：撤回准心 / 转身 / 分档 / 未命中，钩爪按角色朝向直接发射（直线后下落），只保留木偶钩爪 / 钩索驱动。
@@ -10,11 +12,12 @@
 #include "HookAim.h"
 #include "HookFacing.h"
 #include "HookPuppet.h"
+#include "HookPull.h"
 #include "Settings.h"
 
 namespace
 {
-    constexpr auto kVersion = "3.9.2";
+    constexpr auto kVersion = "4.0.0";
 
     void SetupLog()
     {
@@ -50,6 +53,7 @@ namespace
             }
             HookAim::OnGameLoaded();
             HookFacing::OnGameLoaded();
+            HookPull::OnGameLoaded();
             break;
         default:
             break;
@@ -70,7 +74,8 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
     if (Settings::enabled) {
         Carry::Install();
     }
-    if (Settings::hookPuppet || Settings::lockFacing) {   // 主循环帧钩子同时驱动木偶与锁朝向的到时释放
+    HookPull::Install();   // 4.0.0：SetLinearVelocityImpl 拉拽（需要在 Settings::Load 之后）
+    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled) {   // 主循环帧钩子同时驱动木偶 / 锁朝向 / 触发 Trace
         HookPuppet::Install();
     }
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);

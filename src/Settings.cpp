@@ -45,6 +45,27 @@ namespace Settings
             }
         }
 
+        std::vector<std::string> List(const char* a_section, const char* a_key, const std::vector<std::string>& a_def)
+        {
+            const auto s = Str(a_section, a_key, "");
+            if (s.empty()) {
+                return a_def;
+            }
+            std::vector<std::string> out;
+            std::string cur;
+            for (char c : s + ",") {
+                if (c == ',') {
+                    if (!cur.empty()) {
+                        out.push_back(cur);
+                    }
+                    cur.clear();
+                } else if (c != ' ') {
+                    cur += c;
+                }
+            }
+            return out.empty() ? a_def : out;
+        }
+
         void LoadInertia()
         {
             constexpr auto S = "Inertia";
@@ -116,22 +137,20 @@ namespace Settings
             lockFacing = Bool(S, "bLockFacing", lockFacing);
             lockUntil = Float(S, "fLockUntil", lockUntil);
             lockMax = Float(S, "fLockMax", lockMax);
-            if (const auto ev = Str(S, "sUnlockEvents", ""); !ev.empty()) {
-                unlockEvents.clear();
-                std::string cur;
-                for (char c : ev + ",") {
-                    if (c == ',') {
-                        if (!cur.empty()) {
-                            unlockEvents.push_back(cur);
-                        }
-                        cur.clear();
-                    } else if (c != ' ') {
-                        cur += c;
-                    }
-                }
-            }
+            unlockEvents = List(S, "sUnlockEvents", unlockEvents);
+            // 4.0.0：插件拉拽原型
+            pullEnabled = Bool(S, "bPull", pullEnabled);
+            pullStart = (std::max)(Float(S, "fPullStart", pullStart), 0.0f);
+            pullEnd = (std::max)(Float(S, "fPullEnd", pullEnd), pullStart + 0.05f);
+            pullSpeedMax = (std::max)(Float(S, "fPullSpeedMax", pullSpeedMax), 100.0f);
+            pullStopBefore = (std::max)(Float(S, "fPullStopBefore", pullStopBefore), 0.0f);
+            pullArrive = (std::max)(Float(S, "fPullArrive", pullArrive), 1.0f);
+            pullVertical = Bool(S, "bPullVertical", pullVertical);
+            pullEndEvents = List(S, "sPullEndEvents", pullEndEvents);
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);
+            logger::info("[拉拽] 启用 {}，剪辑 {:.2f}~{:.2f} s，最大 {:.0f} 单位/s，停在钩点前 {:.0f}，竖直 {}", pullEnabled, pullStart,
+                pullEnd, pullSpeedMax, pullStopBefore, pullVertical);
         }
     }
 
