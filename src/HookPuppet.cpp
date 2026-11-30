@@ -313,6 +313,14 @@ namespace HookPuppet
                 g_track.traj = s;
                 HookAim::Trace(player, r.launch->world.translate, g_track.traj);
                 g_track.launchYaw = player->GetAngleZ();
+                // 4.2.0：出膛帧把角色转向锚点（镜头准心可能不在正前方）；插件按锚点拉，朝向只影响动画
+                if (Settings::aimTurn) {
+                    const auto p = player->GetPosition();
+                    const float fx = g_track.traj.anchor.x - p.x, fy = g_track.traj.anchor.y - p.y;
+                    if (fx * fx + fy * fy > 100.0f) {
+                        HookFacing::FaceYaw(std::atan2(fx, fy));
+                    }
+                }
                 // 4.0.0 C 方案：用同一个锚点开始插件拉拽（动作根位移已在构建时清零）
                 HookPull::Begin(player, g_track.traj);
             }

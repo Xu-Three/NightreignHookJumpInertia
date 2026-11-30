@@ -37,7 +37,12 @@ namespace Settings
     inline bool       hookPuppet = true;       // 逐帧驱动木偶钩爪头 / 钩索（NWS_PHead / NWS_PRope00~55）
     inline RE::FormID markerID = 0xB08;        // 钩爪射击动作标记 MGEF
     inline float mouthRight = 12.0f, mouthAhead = 40.0f, mouthUp = 110.0f;   // 估计的出膛点（相对角色：右 / 前 / 上）
-    inline float aimAhead = 1475.0f, aimRight = 12.5f, aimUp = 9.5f;          // 发射方向指向的设计钩点（3.6.x 的世界钩点）
+    inline float aimAhead = 1475.0f, aimRight = 12.5f, aimUp = 9.5f;          // 镜头不可用时的回退设计钩点（3.6.x 的世界钩点）
+    // 4.2.0：镜头准心锚点。从镜头沿前方打射线（从角色胸口附近起算，避免打到镜头与角色之间的东西），
+    //   命中点 = 锚点；没命中取最远点。出膛帧用 TDM SetPlayerYaw 转向锚点，插件按锚点拉。
+    inline bool  aimCamera = true;
+    inline float aimRange = 3000.0f;
+    inline bool  aimTurn = true;
     inline float speed = 7000.0f;              // 钩爪飞行速度（单位/s；2.7.0 设计约 7974）
     inline float range = 1100.0f;              // 不受重力的直线距离
     inline float dropGravity = 35000.0f;       // 超过直线距离后的“急速下落”重力（单位/s²）

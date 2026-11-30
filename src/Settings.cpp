@@ -122,6 +122,9 @@ namespace Settings
             aimAhead = Float(S, "fAimAhead", aimAhead);
             aimRight = Float(S, "fAimRight", aimRight);
             aimUp = Float(S, "fAimUp", aimUp);
+            aimCamera = Bool(S, "bAimCamera", aimCamera);
+            aimRange = (std::max)(Float(S, "fAimRange", aimRange), 200.0f);
+            aimTurn = Bool(S, "bAimTurn", aimTurn);
             speed = (std::max)(Float(S, "fSpeed", speed), 500.0f);
             range = Float(S, "fRange", range);
             dropGravity = Float(S, "fDropGravity", dropGravity);

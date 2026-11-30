@@ -14,4 +14,5 @@ namespace HookFacing
     void OnDataLoaded();     // 注册效果施加事件
     void OnGameLoaded();     // 释放残留控制、挂动画事件
     void Update();           // 主循环每帧：到时释放（HookPuppet 的帧钩子里调用）
+    void FaceYaw(float a_yaw);   // 4.2.0：出膛帧把角色转向锚点（TDM SetPlayerYaw，持有偏航控制权时有效）
 }

@@ -59,6 +59,21 @@ namespace HookFacing
             }
         }
 
+    }
+
+    void FaceYaw(float a_yaw)
+    {
+        if (!g_held || !g_tdm) {
+            return;
+        }
+        const auto r = g_tdm->SetPlayerYaw(SKSE::GetPluginHandle(), a_yaw);
+        if (Settings::hookLog) {
+            logger::info("[锁朝向 #{}] 转向锚点 {:.1f}°：{}", g_serial, a_yaw * 57.29578f, ResultName(r));
+        }
+    }
+
+    namespace
+    {
         class ApplySink : public RE::BSTEventSink<RE::TESMagicEffectApplyEvent>
         {
         public:

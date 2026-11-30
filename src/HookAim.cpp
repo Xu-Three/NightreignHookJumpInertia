@@ -10,6 +10,7 @@ namespace HookAim
         RE::EffectSetting* g_marker = nullptr;
         std::mutex         g_lock;
         Shot               g_shot;
+        int                g_camAxis = -1;   // 镜头根节点哪一列是前方（自动判别，记一次日志）
 
         struct Hit
         {
@@ -23,6 +24,32 @@ namespace HookAim
         {
             const float n = a_v.Length();
             return n > 1e-6f ? a_v / n : RE::NiPoint3(0.0f, 1.0f, 0.0f);
+        }
+
+        // 镜头位置与前方：镜头根节点的 X / Y 列哪个更朝向角色（三人称镜头在角色身后），哪个就是前方。
+        // 同 3.8.0；4.2.0 用来做准心锚点。
+        bool Camera(RE::PlayerCharacter* a_player, RE::NiPoint3& a_pos, RE::NiPoint3& a_fwd)
+        {
+            auto* cam = RE::PlayerCamera::GetSingleton();
+            if (!cam || !cam->cameraRoot) {
+                return false;
+            }
+            const auto& w = cam->cameraRoot->world;
+            a_pos = w.translate;
+            const RE::NiPoint3 col[2] = { { w.rotate.entry[0][0], w.rotate.entry[1][0], w.rotate.entry[2][0] },
+                { w.rotate.entry[0][1], w.rotate.entry[1][1], w.rotate.entry[2][1] } };
+            auto to = a_player->GetPosition() + RE::NiPoint3(0.0f, 0.0f, 100.0f) - a_pos;
+            int axis = 1;
+            if (to.Length() > 60.0f) {
+                to = Normalize(to);
+                axis = col[0].Dot(to) > col[1].Dot(to) ? 0 : 1;
+            }
+            if (axis != g_camAxis) {
+                g_camAxis = axis;
+                logger::info("[钩爪] 镜头前方 = 镜头根节点局部 {} 轴", axis == 0 ? "X" : "Y");
+            }
+            a_fwd = Normalize(col[axis]);
+            return true;
         }
 
         Hit Raycast(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to)
@@ -198,17 +225,33 @@ namespace HookAim
     {
         const auto pos = a_player->GetPosition();
         const float yaw = a_player->GetAngleZ();
-        const float s = std::sin(yaw), c = std::cos(yaw);   // 前方 = (sin, cos)，右方 = (cos, −sin)
-        const RE::NiPoint3 aim(pos.x + c * Settings::aimRight + s * Settings::aimAhead, pos.y - s * Settings::aimRight + c * Settings::aimAhead,
-            pos.z + Settings::aimUp);
+        RE::NiPoint3 aim;
+        bool cameraAim = false;
+        if (Settings::aimCamera) {
+            RE::NiPoint3 camPos, fwd;
+            if (Camera(a_player, camPos, fwd)) {
+                const auto chest = pos + RE::NiPoint3(0.0f, 0.0f, Settings::mouthUp);
+                const auto from = camPos + fwd * (std::max)(0.0f, (chest - camPos).Dot(fwd));   // 从角色附近起算，不打到镜头与角色之间的东西
+                const auto to = from + fwd * Settings::aimRange;
+                const auto h = Raycast(a_player, from, to);
+                aim = h.hit ? h.point : to;
+                cameraAim = true;
+            }
+        }
+        if (!cameraAim) {   // 镜头不可用：回退到 3.9.x 的固定设计钩点
+            const float s = std::sin(yaw), c = std::cos(yaw);
+            aim = { pos.x + c * Settings::aimRight + s * Settings::aimAhead,
+                pos.y - s * Settings::aimRight + c * Settings::aimAhead, pos.z + Settings::aimUp };
+        }
         a_io.origin = a_origin;
         int layer = -1;
         a_io.hit = Simulate(a_player, a_origin, Normalize(aim - a_origin), a_io, layer);
         if (Settings::hookLog) {
             const float hx = a_io.anchor.x - pos.x, hy = a_io.anchor.y - pos.y;
-            logger::info("[钩爪 #{}] 出膛轨迹：朝向 {:.1f}°，飞行 {:.3f} s，{}，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}；角色 ({:.0f}, {:.0f}, {:.0f})",
-                a_io.serial, yaw * 57.29578f, a_io.tEnd, a_io.hit ? "钩住" : "没碰到（停在空中）", std::sqrt(hx * hx + hy * hy),
-                a_io.anchor.z - pos.z, layer, pos.x, pos.y, pos.z);
+            logger::info("[钩爪 #{}] 出膛轨迹：{}，朝向 {:.1f}°，飞行 {:.3f} s，{}，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}；角色 ({:.0f}, {:.0f}, {:.0f})",
+                a_io.serial, cameraAim ? "镜头准心" : "固定前方", yaw * 57.29578f, a_io.tEnd,
+                a_io.hit ? "钩住" : "没碰到（停在空中）", std::sqrt(hx * hx + hy * hy), a_io.anchor.z - pos.z, layer, pos.x, pos.y,
+                pos.z);
         }
     }
 
