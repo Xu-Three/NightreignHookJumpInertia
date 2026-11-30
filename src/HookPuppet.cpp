@@ -387,7 +387,9 @@ namespace HookPuppet
             w.rotate = g_track.skinRot;
             w.scale = g_track.skinScale;
             w.translate = S;
-            Put(sk.body, w);
+            if (sk.body) {
+                Put(sk.body, w);
+            }
             for (int i = 0; i < kSkinBorn; ++i) {
                 if (!sk.born[i]) {
                     continue;
@@ -463,6 +465,9 @@ namespace HookPuppet
             if (skin) {
                 ComputeSkin(s, t, r);
                 return;
+            }
+            if (!r.skins.empty()) {
+                HideSkins(r);   // bSkinHook=0 但部署的仍是源蒙皮 NIF：别让源模型静止挂在手上
             }
             if (r.puppets.empty()) {
                 HidePuppets(r);
