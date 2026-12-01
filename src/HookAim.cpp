@@ -45,6 +45,9 @@ namespace HookAim
         TDM_API::IVTDM2*        g_tdm = nullptr;
         RE::SpellItem*          g_dragSpell = nullptr;   // EldenSkyrim.esp:00B907 RimImpact_Drag
         RE::SpellItem*          g_markSpell = nullptr;   // 本插件：拉目标动作标记
+        RE::SpellItem*          g_lockMarkSpell = nullptr;   // 4.7.0：锁定但不拉拽自拉标记
+        RE::SpellItem*          g_breakAttackSpell = nullptr; // 4.7.0：000D71（Self，给玩家）
+        RE::SpellItem*          g_blockBrokenSpell = nullptr; // 4.7.0：00B910（Touch，给目标）
         std::map<std::uint32_t, TargetState> g_targets;  // 4.6.0：只保留最近 4 发
         Shot               g_published;                  // 4.6.0：Tick 算好的轨迹，HookPuppet 取用
         RE::NiPoint3       g_launchPoint{};              // 4.6.0：HookPuppet 收集到的真实出膛点
@@ -52,6 +55,16 @@ namespace HookAim
         bool               g_launchValid = false;
         DragState          g_drag;                        // 只由主循环 Tick 访问
         std::atomic<bool>  g_dragCancel{ false };         // OnCast（事件线程）通知取消上一发牵引
+
+        // 4.7.0：钩爪到达锚点（第 1 次判定）时施放破防，不含伤害；只由主循环 Tick 访问。
+        struct BreakState
+        {
+            bool active = false, fired = false;
+            std::uint32_t serial = 0;
+            float at = 0.0f;                 // 相对剪辑开始的时间 = launch + tEnd + 0.02
+            RE::NiPointer<RE::Actor> target;
+        };
+        BreakState g_break;
 
         TargetState GetTarget(std::uint32_t a_serial)
         {
@@ -253,18 +266,27 @@ namespace HookAim
             st.mass = mass;
             st.distance = flat.Length();
             st.pull = mass <= Settings::targetMassLimit;
-            // 只有仍是最新一发才施放标记：旧发的延迟任务不会给新发挂上拉目标标记
-            if (st.pull && g_markSpell && a_serial == CurrentSerial()) {
+            // 4.7.0：格挡中的目标不会被拉近，按重目标自拉处理（原版：破坏防御力量可观，但拉不动）
+            if (st.pull && target->IsBlocking()) {
+                st.pull = false;
+                if (Settings::hookLog) {
+                    logger::info("[钩爪 #{}] 目标格挡中，不拉拽，按锁定自拉处理", a_serial);
+                }
+            }
+            // 只有仍是最新一发才施放标记：旧发的延迟任务不会给新发挂上标记
+            if (a_serial == CurrentSerial()) {
                 if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
-                    caster->CastSpellImmediate(g_markSpell, false, player, 1.0f, false, 0.0f, player);
+                    if (st.pull && g_markSpell) {
+                        caster->CastSpellImmediate(g_markSpell, false, player, 1.0f, false, 0.0f, player);
+                    } else if (!st.pull && g_lockMarkSpell) {
+                        // 4.7.0 方案 A：锁定但不拉拽 → 换根位移清零动作，由 HookPull 按钩点驱动
+                        caster->CastSpellImmediate(g_lockMarkSpell, false, player, 1.0f, false, 0.0f, player);
+                    }
                 }
             }
             if (Settings::hookLog) {
                 logger::info("[钩爪 #{}] 锁定目标：质量 {:.1f}，距离 {:.0f}，{}", a_serial, mass, flat.Length(),
-                    st.pull ? "拉目标（原地动作）" : "自拉（固定前冲）");
-                if (!st.pull) {
-                    logger::info("[钩爪 #{}] 重目标：钩点走场景射线（bHeavySnap={}）", a_serial, Settings::heavySnap ? 1 : 0);
-                }
+                    st.pull ? "拉目标（原地动作）" : "锁定自拉（按钩点驱动）");
             }
             store();
         }
@@ -364,8 +386,12 @@ namespace HookAim
         g_tdm = reinterpret_cast<TDM_API::IVTDM2*>(TDM_API::RequestPluginAPI(TDM_API::InterfaceVersion::V2));
         g_dragSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::dragSpell, "EldenSkyrim.esp") : nullptr;
         g_markSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::pullMarkSpell, Settings::plugin) : nullptr;
-        logger::info("[钩爪] TDM {}，牵引硬直 {}，拉目标标记 {}", g_tdm ? "OK" : "无",
-            g_dragSpell ? "OK" : "无", g_markSpell ? "OK" : "无");
+        g_lockMarkSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::lockMarkSpell, Settings::plugin) : nullptr;
+        g_breakAttackSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::breakAttackSpell, "EldenSkyrim.esp") : nullptr;
+        g_blockBrokenSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::blockBrokenSpell, "EldenSkyrim.esp") : nullptr;
+        logger::info("[钩爪] TDM {}，牵引硬直 {}，拉目标标记 {}，锁定自拉标记 {}，破防 {}/{}", g_tdm ? "OK" : "无",
+            g_dragSpell ? "OK" : "无", g_markSpell ? "OK" : "无", g_lockMarkSpell ? "OK" : "无",
+            g_breakAttackSpell ? "OK" : "无", g_blockBrokenSpell ? "OK" : "无");
         if (!g_marker) {
             logger::warn("[钩爪] 找不到动作标记（未启用追踪者技艺？），钩爪模块不工作");
             return;
@@ -521,9 +547,46 @@ namespace HookAim
     }
 
     // 4.6.0：出膛回调独立于 ARTO 木偶实例（4.5.1 的 -Pull 动作缺特效时整条链路会被跳过）。
+    // 4.7.0 第 1 次判定：钩爪到达锚点时只施放破防，不造成伤害。
+    //   000D71 AttackBlockBroken 是 Self 投送（给玩家「本次攻击无视格挡」），
+    //   00B910 RimImpact_BlockBroken 是 Touch（让目标格挡失效 2 s）。
+    void TickBreak()
+    {
+        if (!g_break.active || g_break.fired) {
+            return;
+        }
+        Shot s;
+        if (!Get(s) || s.serial != g_break.serial) {
+            g_break = BreakState{};   // 新一发接管，旧的待命中作废
+            return;
+        }
+        const float t = std::chrono::duration<float>(Clock::now() - s.start).count();
+        if (t < g_break.at) {
+            return;
+        }
+        g_break.fired = true;
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* target = g_break.target.get();
+        if (!player || !target || target->IsDead(true)) {
+            return;
+        }
+        if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
+            if (g_breakAttackSpell) {
+                caster->CastSpellImmediate(g_breakAttackSpell, false, player, 1.0f, false, 0.0f, player);
+            }
+            if (g_blockBrokenSpell) {
+                caster->CastSpellImmediate(g_blockBrokenSpell, false, target, 1.0f, false, 0.0f, player);
+            }
+        }
+        if (Settings::hookLog) {
+            logger::info("[钩爪 #{}] 命中破防：无视格挡 → 玩家，格挡失效 → 目标（无伤害判定）", g_break.serial);
+        }
+    }
+
     void Tick()
     {
         TickDrag();
+        TickBreak();
         Shot s;
         if (!Get(s)) {
             return;
@@ -572,7 +635,20 @@ namespace HookAim
                 HookFacing::FaceYaw(std::atan2(fx, fy));
             }
         }
-        HookPull::Begin(player, traj);
+        const auto ts = GetTarget(s.serial);
+        // 4.7.0 方案 A：只有「锁定但不拉拽」（重目标 / 格挡中目标）才启用插件按钩点驱动；
+        //   未锁定自拉仍用动作自带的 1375 前冲，拉目标由下面的 OnTargetHit 牵引。
+        if (ts.resolved && ts.target && !ts.cancelled && !ts.pull) {
+            HookPull::Begin(player, traj);
+        }
+        // 4.7.0：钩爪到达锚点（launch + tEnd）时施放破防，无伤害；失衡由动作里的标记版注释承担
+        if (Settings::breakOnHit && ts.resolved && ts.target && !ts.cancelled) {
+            g_break = BreakState{};
+            g_break.active = true;
+            g_break.serial = s.serial;
+            g_break.target = ts.target;
+            g_break.at = traj.launch + traj.tEnd + 0.02f;
+        }
         OnTargetHit(traj);
         {
             std::lock_guard l(g_lock);

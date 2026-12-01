@@ -21,7 +21,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "4.6.0";   // 4.6.0：与 version.txt / xmake.lua 同步（此前 4.2.0 为遗留常量）
+    constexpr auto kVersion = "4.7.0";   // 与 version.txt / xmake.lua 同步
 
     void SetupLog()
     {

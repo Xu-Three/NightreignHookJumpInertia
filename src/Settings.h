@@ -66,6 +66,11 @@ namespace Settings
     // 4.6.0：重目标的钩点处理与拉目标的平滑牵引
     inline bool  heavySnap = false;       // Mass > 阈值时是否仍把钩点取目标身上（0 = 走场景射线，保持 3.9.2 自拉手感）
     inline float dragDuration = 0.30f;    // 拉目标平滑牵引用时（秒；0 = 退回 4.5.x 的单次 SetPosition）
+    // 4.7.0 方案 A / 钩爪命中判定（路径 1 只带破防，不带伤害）
+    inline RE::FormID lockMarkSpell = 0xB54;       // 本插件：锁定但不拉拽自拉标记 SPEL
+    inline RE::FormID breakAttackSpell = 0x00D71;  // EldenSkyrim.esp AttackBlockBroken（Self，施放给玩家）
+    inline RE::FormID blockBrokenSpell = 0x00B910; // EldenSkyrim.esp RimImpact_BlockBroken（Touch，施放给目标）
+    inline bool  breakOnHit = true;                // 钩爪到达锚点时施放破防（无伤害）
     // 动作时间轴（秒，自拉剪辑 0 s 起）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
     inline float pullLaunch = 0.20f, pullRelease = 1.18f, pullBack = 1.25f;
     inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解
