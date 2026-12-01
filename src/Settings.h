@@ -55,6 +55,14 @@ namespace Settings
     inline int   dropSteps = 6;            // 最多几个阶梯（总射线数 <= 1 + dropSteps）
     inline float dropMaxFall = 600.0f;     // 最大累计下落高度，超出即放弃
     inline float maxAimPitch = 45.0f;      // 准心初始方向最大仰角（度）
+    // 4.5.0：TDM 锁定目标与质量分流（1.3.0 规则，环战技前置）。
+    inline bool       targetPull = true;
+    inline float      targetMassLimit = 2.0f;    // ActorValue 36 Mass <= 2 拉目标，否则自拉
+    inline float      targetMaxRange = 1600.0f;  // 锁定目标最大距离
+    inline float      targetZOffset = 40.0f;     // 钩点在目标位置上方多少
+    inline float      pullStopGap = 120.0f;      // 目标停在玩家身前的水平距离
+    inline RE::FormID pullMarkSpell = 0xB51;     // 本插件：拉目标标记 SPEL
+    inline RE::FormID dragSpell = 0xB907;        // EldenSkyrim.esp RimImpact_Drag
     // 动作时间轴（秒，自拉剪辑 0 s 起）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
     inline float pullLaunch = 0.20f, pullRelease = 1.18f, pullBack = 1.25f;
     inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解

@@ -337,6 +337,8 @@ namespace HookPuppet
                 }
                 // 4.0.0 C 方案：用同一个锚点开始插件拉拽（动作根位移已在构建时清零）
                 HookPull::Begin(player, g_track.traj);
+                // 4.5.0：质量 <= 2 的锁定目标在此施放牵引硬直并拉到身前
+                HookAim::OnTargetHit();
             }
             const auto& tr = g_track.traj;
             RE::NiPoint3 pos;

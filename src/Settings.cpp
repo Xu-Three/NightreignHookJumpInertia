@@ -136,6 +136,11 @@ namespace Settings
             dropSteps = std::clamp(static_cast<int>(Float(S, "iDropSteps", static_cast<float>(dropSteps))), 1, 8);
             dropMaxFall = (std::max)(Float(S, "fDropMaxFall", dropMaxFall), 50.0f);
             maxAimPitch = std::clamp(Float(S, "fMaxAimPitch", maxAimPitch), 5.0f, 80.0f);
+            targetPull = Bool(S, "bTargetPull", targetPull);
+            targetMassLimit = Float(S, "fTargetMassLimit", targetMassLimit);
+            targetMaxRange = (std::max)(Float(S, "fTargetMaxRange", targetMaxRange), 200.0f);
+            targetZOffset = Float(S, "fTargetZOffset", targetZOffset);
+            pullStopGap = (std::max)(Float(S, "fPullStopGap", pullStopGap), 20.0f);
             pullLaunch = Float(S, "fPullLaunch", pullLaunch);
             pullRelease = Float(S, "fPullRelease", pullRelease);
             pullBack = Float(S, "fPullBack", pullBack);

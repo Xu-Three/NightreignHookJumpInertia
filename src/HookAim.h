@@ -41,5 +41,7 @@ namespace HookAim
     bool Get(Shot& a_out);   // 最近一次施放（已对齐开始时间；没收到事件时按 fStartFallback）；没有返回 false
     // 4.2.0：镜头 1 次 + 发射器到瞄点 1 次射线，填 a_io 的 origin / path / tEnd / hit / anchor（主线程调用）
     void Trace(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_origin, Shot& a_io);
+    // 4.5.0：出膛帧命中锁定目标时施放环战技牵引硬直并把目标拉到身前（质量 <= fTargetMassLimit）
+    void OnTargetHit();
     std::uint32_t CurrentSerial();   // 最近一次施放序号（HookFacing 对照用）
 }

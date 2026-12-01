@@ -1,5 +1,6 @@
 #include "HookAim.h"
 #include "Settings.h"
+#include "TrueDirectionalMovementAPI.h"
 
 namespace HookAim
 {
@@ -9,6 +10,13 @@ namespace HookAim
         std::mutex         g_lock;
         Shot               g_shot;
         int                g_camAxis = -1;   // 镜头根节点哪一列是前方（自动判别，记一次日志）
+        // 4.5.0：TDM 锁定目标与质量分流（1.3.0 规则，环战技前置）。
+        TDM_API::IVTDM2*        g_tdm = nullptr;
+        RE::SpellItem*          g_dragSpell = nullptr;   // EldenSkyrim.esp:00B907 RimImpact_Drag
+        RE::SpellItem*          g_markSpell = nullptr;   // 本插件：拉目标动作标记
+        RE::NiPointer<RE::Actor> g_target;
+        bool                    g_pullTarget = false;
+        std::atomic<bool>       g_resolved{ false };
 
         struct Hit
         {
@@ -146,6 +154,53 @@ namespace HookAim
             return r;
         }
 
+        // 4.5.0：施放瞬间在主线程解析 TDM 锁定目标。只读判定与施放标记都在主线程，
+        //   且早于 OAR 选动作（剪辑开始约在施放后 0.4 s），不会有时序竞态。
+        void ResolveTarget()
+        {
+            g_pullTarget = false;
+            g_target.reset();
+            g_resolved = false;
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!Settings::targetPull || !g_tdm || !player || !g_tdm->GetTargetLockState()) {
+                g_resolved = true;
+                return;
+            }
+            auto ptr = g_tdm->GetCurrentTarget().get();
+            RE::Actor* target = ptr.get();
+            if (!target || target == player || target->IsDead(true)) {
+                g_resolved = true;
+                return;
+            }
+            const auto pp = player->GetPosition(), tp = target->GetPosition();
+            const RE::NiPoint3 flat{ tp.x - pp.x, tp.y - pp.y, 0.0f };
+            if (flat.Length() > Settings::targetMaxRange) {
+                g_resolved = true;
+                return;
+            }
+            bool los = false;
+            if (!player->HasLineOfSight(target, los) || !los) {
+                g_resolved = true;
+                return;
+            }
+            float mass = 999.0f;
+            if (auto* av = target->AsActorValueOwner()) {
+                mass = av->GetActorValue(RE::ActorValue::kMass);
+            }
+            g_target = ptr;
+            g_pullTarget = mass <= Settings::targetMassLimit;
+            if (g_pullTarget && g_markSpell) {
+                if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
+                    caster->CastSpellImmediate(g_markSpell, false, player, 1.0f, false, 0.0f, player);
+                }
+            }
+            if (Settings::hookLog) {
+                logger::info("[钩爪 #{}] 锁定目标：质量 {:.1f}，距离 {:.0f}，{}", CurrentSerial(), mass, flat.Length(),
+                    g_pullTarget ? "拉目标（原地动作）" : "自拉（固定前冲）");
+            }
+            g_resolved = true;
+        }
+
         void OnCast(Clock::time_point a_eventTime)
         {
             std::lock_guard l(g_lock);
@@ -179,6 +234,11 @@ namespace HookAim
                 }
                 // 3.9.1：这里只记施放时间（不碰游戏状态，线程无关）；射线在出膛那一帧由 HookPuppet 在主线程调 Trace
                 OnCast(Clock::now());
+                // 4.5.0：目标解析与拉目标标记施放必须早于 OAR 选动作，排到主线程（同 HookFacing）
+                g_resolved = false;
+                if (auto* tasks = SKSE::GetTaskInterface()) {
+                    tasks->AddTask([]() { ResolveTarget(); });
+                }
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -222,6 +282,11 @@ namespace HookAim
         auto* dh = RE::TESDataHandler::GetSingleton();
         g_marker = dh ? dh->LookupForm<RE::EffectSetting>(Settings::markerID, Settings::plugin) : nullptr;
         logger::info("[钩爪] 动作标记 {:08X}", g_marker ? g_marker->GetFormID() : 0);
+        g_tdm = reinterpret_cast<TDM_API::IVTDM2*>(TDM_API::RequestPluginAPI(TDM_API::InterfaceVersion::V2));
+        g_dragSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::dragSpell, "EldenSkyrim.esp") : nullptr;
+        g_markSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::pullMarkSpell, Settings::plugin) : nullptr;
+        logger::info("[钩爪] TDM {}，牵引硬直 {}，拉目标标记 {}", g_tdm ? "OK" : "无",
+            g_dragSpell ? "OK" : "无", g_markSpell ? "OK" : "无");
         if (!g_marker) {
             logger::warn("[钩爪] 找不到动作标记（未启用追踪者技艺？），钩爪模块不工作");
             return;
@@ -264,6 +329,24 @@ namespace HookAim
             const float s = std::sin(yaw), c = std::cos(yaw);
             aim = { pos.x + c * Settings::aimRight + s * Settings::aimAhead,
                 pos.y - s * Settings::aimRight + c * Settings::aimAhead, pos.z + Settings::aimUp };
+        }
+        // 4.5.0：有 TDM 锁定目标时钩点直接取目标身上，跳过 LOS 层场景射线
+        //   （LOS 层打不到 actor，实机表现为钩爪穿过敌人打到身后地面）。
+        if (g_resolved && g_target) {
+            const auto tp = g_target->GetPosition();
+            a_io.origin = a_origin;
+            a_io.path.clear();
+            a_io.anchor = RE::NiPoint3(tp.x, tp.y, tp.z + Settings::targetZOffset);
+            a_io.hit = true;
+            const float d = (a_io.anchor - a_origin).Length();
+            a_io.tEnd = std::clamp(d / Settings::speed, 0.02f, 1.2f);
+            a_io.path.push_back({ 0.0f, a_origin });
+            a_io.path.push_back({ a_io.tEnd, a_io.anchor });
+            if (Settings::hookLog) {
+                logger::info("[钩爪 #{}] 锁定目标钩点：飞行 {:.3f} s，{}，目标 ({:.0f}, {:.0f}, {:.0f})",
+                    a_io.serial, a_io.tEnd, g_pullTarget ? "拉目标" : "自拉", tp.x, tp.y, tp.z);
+            }
+            return;
         }
         // 4.4.0：镜头 1 次 + 发射器到瞄点 1 次射线（4.2.0 的两次射线方案，不卡顿）；
         //   第二次未命中时改用轻量强制下落找实体落点，钩爪不再停在半空。
@@ -309,6 +392,33 @@ namespace HookAim
                 a_io.serial, cameraAim ? "镜头准心" : "固定前方", yaw * 57.29578f, a_io.tEnd,
                 a_io.hit ? "钩住" : "没碰到（停在空中）", std::sqrt(hx * hx + hy * hy), a_io.anchor.z - pos.z,
                 layer, dropped ? "是" : "否", rays, pos.x, pos.y, pos.z);
+        }
+    }
+
+    void OnTargetHit()
+    {
+        if (!g_resolved || !g_pullTarget || !g_target) {
+            return;
+        }
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* target = g_target.get();
+        if (!player || !target || target->IsDead(true)) {
+            return;
+        }
+        if (g_dragSpell) {
+            if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
+                caster->CastSpellImmediate(g_dragSpell, false, target, 1.0f, false, 0.0f, player);
+            }
+        }
+        const auto pp = player->GetPosition(), tp = target->GetPosition();
+        const RE::NiPoint3 flat{ tp.x - pp.x, tp.y - pp.y, 0.0f };
+        const float h = flat.Length();
+        const float stop = Settings::pullStopGap;
+        if (h > stop + 1.0f) {
+            target->SetPosition(RE::NiPoint3(pp.x + flat.x / h * stop, pp.y + flat.y / h * stop, tp.z));
+        }
+        if (Settings::hookLog) {
+            logger::info("[钩爪] 拉目标到身前：原距 {:.0f}，停在 {:.0f}", h, stop);
         }
     }
 
