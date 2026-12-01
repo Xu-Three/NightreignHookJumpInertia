@@ -49,6 +49,12 @@ namespace Settings
     inline float dropKeep = 0.3f;              // 下落段水平速度衰减到的比例
     inline float dropDecay = 0.08f;            // 衰减用时（秒）
     inline float maxDropTime = 0.4f;           // 下落最多这么久（没碰到东西就停在空中，照常拽回）
+    // 4.4.0：轻量强制下落（恢复 3.9.x「钩爪必须扎到实体」的行为，但不带回 240 Hz 逐段射线）。
+    inline bool  forceDrop = true;
+    inline float dropStepTime = 0.06f;     // 下落段每个阶梯步长（秒）
+    inline int   dropSteps = 6;            // 最多几个阶梯（总射线数 <= 1 + dropSteps）
+    inline float dropMaxFall = 600.0f;     // 最大累计下落高度，超出即放弃
+    inline float maxAimPitch = 45.0f;      // 准心初始方向最大仰角（度）
     // 动作时间轴（秒，自拉剪辑 0 s 起）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
     inline float pullLaunch = 0.20f, pullRelease = 1.18f, pullBack = 1.25f;
     inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解

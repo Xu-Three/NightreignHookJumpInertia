@@ -80,6 +80,72 @@ namespace HookAim
             return out;
         }
 
+        // 4.4.0：准心仰角钳制。准心朝正上方时直线段朝上飞再下落会绕回脚边；
+        //   把初始方向压进最大仰角，正上方退化成角色前方。
+        RE::NiPoint3 ClampPitch(const RE::NiPoint3& a_dir, float a_yaw)
+        {
+            const float maxZ = std::sin(Settings::maxAimPitch * 3.14159265f / 180.0f);
+            if (a_dir.z <= maxZ) {
+                return a_dir;
+            }
+            RE::NiPoint3 h{ std::sin(a_yaw), std::cos(a_yaw), 0.0f };
+            if (a_dir.x * a_dir.x + a_dir.y * a_dir.y > 1e-6f) {
+                h = Normalize(RE::NiPoint3(a_dir.x, a_dir.y, 0.0f));
+            }
+            const float horiz = std::sqrt((std::max)(0.0f, 1.0f - maxZ * maxZ));
+            return Normalize(h * horiz + RE::NiPoint3(0.0f, 0.0f, maxZ));
+        }
+
+        struct DropResult
+        {
+            bool         hit = false;
+            RE::NiPoint3 point{};
+            int          layer = -1;
+            int          rays = 0;
+            std::vector<Sample> samples;              // 复用 HookAim::Sample，避免额外头文件依赖
+        };
+
+        // 4.4.0：轻量强制下落，恢复 3.9.x「钩爪必须扎到实体」的行为。
+        //   3.9.x 用 240 Hz 逐段射线（最多 360 次 PickObject，是 3.8.0 热键卡顿来源）；
+        //   这里只在直线段末端后用 iDropSteps 个较长步长探测，总射线数不超过 1 + iDropSteps。
+        DropResult ForceDrop(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_origin,
+            const RE::NiPoint3& a_dir, float a_tStraight)
+        {
+            DropResult r;
+            const float dt = (std::max)(Settings::dropStepTime, 0.02f);
+            const int   steps = std::clamp(Settings::dropSteps, 1, 8);
+            const auto  vh0 = RE::NiPoint3(a_dir.x, a_dir.y, 0.0f) * (Settings::speed * Settings::dropKeep);
+            const float vz0 = a_dir.z * Settings::speed * Settings::dropKeep;
+            RE::NiPoint3 p = a_origin + a_dir * Settings::range;
+            float t = a_tStraight, dropT = 0.0f, fall = 0.0f;
+            for (int i = 0; i < steps; ++i) {
+                dropT += dt;
+                const float keep = 1.0f - (1.0f - Settings::dropKeep) *
+                    (std::min)(1.0f, dropT / (std::max)(Settings::dropDecay, 0.01f));
+                RE::NiPoint3 v = vh0 * keep;
+                v.z = vz0 * keep - Settings::dropGravity * dropT;
+                const auto np = p + v * dt;
+                ++r.rays;
+                const auto h = Raycast(a_player, p, np);
+                if (h.hit) {
+                    r.hit = true;
+                    r.point = h.point;
+                    r.layer = h.layer;
+                    r.samples.push_back({ t + h.fraction * dt, h.point });
+                    return r;
+                }
+                fall += np.z - p.z;
+                t += dt;
+                p = np;
+                r.samples.push_back({ t, p });
+                if (-fall > Settings::dropMaxFall || dropT > Settings::maxDropTime) {
+                    break;
+                }
+            }
+            r.point = p;
+            return r;
+        }
+
         void OnCast(Clock::time_point a_eventTime)
         {
             std::lock_guard l(g_lock);
@@ -186,7 +252,7 @@ namespace HookAim
             RE::NiPoint3 camPos, fwd;
             if (Camera(a_player, camPos, fwd)) {
                 const auto chest = pos + RE::NiPoint3(0.0f, 0.0f, Settings::mouthUp);
-                const auto from = camPos + fwd * (std::max)(0.0f, (chest - camPos).Dot(fwd));   // 从角色附近起算，不打到镜头与角色之间的东西
+                const auto from = camPos + fwd * (std::max)(0.0f, (chest - camPos).Dot(fwd));
                 const auto to = from + fwd * Settings::aimRange;
                 const auto h = Raycast(a_player, from, to);
                 // 没命中（看天空 / 悬崖外）只用 fRange 1100，避免把玩家拉向 3000 外的空中
@@ -199,24 +265,50 @@ namespace HookAim
             aim = { pos.x + c * Settings::aimRight + s * Settings::aimAhead,
                 pos.y - s * Settings::aimRight + c * Settings::aimAhead, pos.z + Settings::aimUp };
         }
-        // 4.2.0：不再在施放 / 出膛帧跑 240 Hz 逐段射线（3.8.0 卡顿来源）。
-        //   镜头 1 次射线取瞄点，发射器到瞄点再 1 次射线取锚点；钩爪视觉按两点直线飞过去。
+        // 4.4.0：镜头 1 次 + 发射器到瞄点 1 次射线（4.2.0 的两次射线方案，不卡顿）；
+        //   第二次未命中时改用轻量强制下落找实体落点，钩爪不再停在半空。
         a_io.origin = a_origin;
         a_io.path.clear();
         const auto hookHit = Raycast(a_player, a_origin, aim);
-        a_io.anchor = hookHit.hit ? hookHit.point : aim;
-        a_io.hit = hookHit.hit;
-        const float distToAnchor = (a_io.anchor - a_origin).Length();
-        a_io.tEnd = std::clamp(distToAnchor / Settings::speed, 0.02f, 1.2f);
-        a_io.path.push_back({ 0.0f, a_origin });
-        a_io.path.push_back({ a_io.tEnd, a_io.anchor });
-        const int layer = hookHit.layer;
+        const auto dir = ClampPitch(Normalize(aim - a_origin), yaw);
+        int  layer = hookHit.layer;
+        int  rays = cameraAim ? 2 : 1;
+        bool dropped = false;
+        if (hookHit.hit) {
+            a_io.anchor = hookHit.point;
+            a_io.hit = true;
+            const float dist = (a_io.anchor - a_origin).Length();
+            a_io.tEnd = std::clamp(dist / Settings::speed, 0.02f, 1.2f);
+            a_io.path.push_back({ 0.0f, a_origin });
+            a_io.path.push_back({ a_io.tEnd, a_io.anchor });
+        } else if (Settings::forceDrop) {
+            dropped = true;
+            const float tStraight = Settings::range / Settings::speed;
+            const auto drop = ForceDrop(a_player, a_origin, dir, tStraight);
+            rays += drop.rays;
+            layer = drop.layer;
+            a_io.path.push_back({ 0.0f, a_origin });
+            a_io.path.push_back({ tStraight, a_origin + dir * Settings::range });
+            for (const auto& smp : drop.samples) {
+                a_io.path.push_back(smp);
+            }
+            a_io.anchor = drop.point;
+            a_io.hit = drop.hit;
+            a_io.tEnd = a_io.path.back().t;
+        } else {
+            a_io.anchor = aim;
+            a_io.hit = false;
+            const float dist = (a_io.anchor - a_origin).Length();
+            a_io.tEnd = std::clamp(dist / Settings::speed, 0.02f, 1.2f);
+            a_io.path.push_back({ 0.0f, a_origin });
+            a_io.path.push_back({ a_io.tEnd, a_io.anchor });
+        }
         if (Settings::hookLog) {
             const float hx = a_io.anchor.x - pos.x, hy = a_io.anchor.y - pos.y;
-            logger::info("[钩爪 #{}] 出膛轨迹：{}，朝向 {:.1f}°，飞行 {:.3f} s，{}，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}；角色 ({:.0f}, {:.0f}, {:.0f})",
+            logger::info("[钩爪 #{}] 出膛轨迹：{}，朝向 {:.1f}°，飞行 {:.3f} s，{}，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}，强制下落 {}，射线 {} 次；角色 ({:.0f}, {:.0f}, {:.0f})",
                 a_io.serial, cameraAim ? "镜头准心" : "固定前方", yaw * 57.29578f, a_io.tEnd,
-                a_io.hit ? "钩住" : "没碰到（停在空中）", std::sqrt(hx * hx + hy * hy), a_io.anchor.z - pos.z, layer, pos.x, pos.y,
-                pos.z);
+                a_io.hit ? "钩住" : "没碰到（停在空中）", std::sqrt(hx * hx + hy * hy), a_io.anchor.z - pos.z,
+                layer, dropped ? "是" : "否", rays, pos.x, pos.y, pos.z);
         }
     }
 

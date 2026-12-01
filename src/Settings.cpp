@@ -131,6 +131,11 @@ namespace Settings
             dropKeep = Float(S, "fDropKeep", dropKeep);
             dropDecay = (std::max)(Float(S, "fDropDecay", dropDecay), 0.01f);
             maxDropTime = Float(S, "fMaxDropTime", maxDropTime);
+            forceDrop = Bool(S, "bForceDrop", forceDrop);
+            dropStepTime = (std::max)(Float(S, "fDropStepTime", dropStepTime), 0.02f);
+            dropSteps = std::clamp(static_cast<int>(Float(S, "iDropSteps", static_cast<float>(dropSteps))), 1, 8);
+            dropMaxFall = (std::max)(Float(S, "fDropMaxFall", dropMaxFall), 50.0f);
+            maxAimPitch = std::clamp(Float(S, "fMaxAimPitch", maxAimPitch), 5.0f, 80.0f);
             pullLaunch = Float(S, "fPullLaunch", pullLaunch);
             pullRelease = Float(S, "fPullRelease", pullRelease);
             pullBack = Float(S, "fPullBack", pullBack);
