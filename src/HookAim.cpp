@@ -415,7 +415,7 @@ namespace HookAim
         const float h = flat.Length();
         const float stop = Settings::pullStopGap;
         if (h > stop + 1.0f) {
-            target->SetPosition(RE::NiPoint3(pp.x + flat.x / h * stop, pp.y + flat.y / h * stop, tp.z));
+            target->SetPosition(RE::NiPoint3(pp.x + flat.x / h * stop, pp.y + flat.y / h * stop, tp.z), true);
         }
         if (Settings::hookLog) {
             logger::info("[钩爪] 拉目标到身前：原距 {:.0f}，停在 {:.0f}", h, stop);
