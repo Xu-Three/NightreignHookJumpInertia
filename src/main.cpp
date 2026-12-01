@@ -21,7 +21,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "4.2.0";
+    constexpr auto kVersion = "4.6.0";   // 4.6.0：与 version.txt / xmake.lua 同步（此前 4.2.0 为遗留常量）
 
     void SetupLog()
     {
@@ -79,7 +79,8 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
         Carry::Install();
     }
     HookPull::Install();   // 4.0.0：SetLinearVelocityImpl 拉拽（需要在 Settings::Load 之后）
-    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled) {   // 主循环帧钩子同时驱动木偶 / 锁朝向 / 触发 Trace
+    // 4.6.0：帧钩子还驱动 HookAim::Tick（出膛回调 / 平滑牵引），开启拉目标时也必须挂上
+    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled || Settings::targetPull) {
         HookPuppet::Install();
     }
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);

@@ -304,10 +304,14 @@ namespace HookPuppet
             }
             const auto r = Collect(root3D);
             const auto* active = r.puppets.empty() ? nullptr : &r.puppets.back();
-            auto* ropeRoot = active && active->ropeRoot ? active->ropeRoot : r.ropeRoot;
-            auto* launch = active && active->launch ? active->launch : r.launch;
-            auto* handover = active && active->handover ? active->handover : r.handover;
-            if (t >= s.back || t > 4.0f) {
+        auto* ropeRoot = active && active->ropeRoot ? active->ropeRoot : r.ropeRoot;
+        auto* launch = active && active->launch ? active->launch : r.launch;
+        auto* handover = active && active->handover ? active->handover : r.handover;
+        // 4.6.0：真实出膛点交给 HookAim::Tick（出膛回调已不依赖本函数是否收集到木偶实例）
+        if (launch) {
+            HookAim::SetLaunchPoint(s.serial, launch->world.translate);
+        }
+        if (t >= s.back || t > 4.0f) {
                 HidePuppets(r);
                 g_track.done = true;
                 return;
@@ -322,25 +326,24 @@ namespace HookPuppet
             }
             const float tau = t - s.launch;
             if (!g_track.launched) {
+                // 4.6.0：轨迹 / 转向 / 拉拽 / 拉目标都由 HookAim::Tick 独立算好，木偶只负责摆视觉
+                HookAim::Shot traj;
+                if (!HookAim::GetTrajectory(s.serial, traj)) {
+                    HidePuppets(r);
+                    return;   // 等 Tick 发布轨迹（通常下一帧），玩法逻辑不因此停摆
+                }
                 g_track.launched = true;
                 g_track.launchRot = launch->world.rotate;
-                g_track.traj = s;
-                HookAim::Trace(player, launch->world.translate, g_track.traj);
+                g_track.traj = traj;
                 g_track.launchYaw = player->GetAngleZ();
-                // 4.2.0：出膛帧把角色转向锚点（镜头准心可能不在正前方）；插件按锚点拉，朝向只影响动画
-                if (Settings::aimTurn) {
-                    const auto p = player->GetPosition();
-                    const float fx = g_track.traj.anchor.x - p.x, fy = g_track.traj.anchor.y - p.y;
-                    if (fx * fx + fy * fy > 100.0f) {
-                        HookFacing::FaceYaw(std::atan2(fx, fy));
-                    }
-                }
-                // 4.0.0 C 方案：用同一个锚点开始插件拉拽（动作根位移已在构建时清零）
-                HookPull::Begin(player, g_track.traj);
-                // 4.5.0：质量 <= 2 的锁定目标在此施放牵引硬直并拉到身前
-                HookAim::OnTargetHit();
             }
-            const auto& tr = g_track.traj;
+            auto& tr = g_track.traj;
+            // 4.6.0：平滑牵引期间钩索锚点跟着目标当前位置走，避免目标移动后绳子指向旧位置
+            RE::NiPoint3 dragAnchor;
+            if (HookAim::GetDragAnchor(s.serial, dragAnchor) && !tr.path.empty()) {
+                tr.anchor = dragAnchor;
+                tr.path.back().p = dragAnchor;
+            }
             RE::NiPoint3 pos;
             RE::NiMatrix3 rot;
             // 4.3.0：收回目标改为发射器口，木偶绳索连续缩短到手边，不再交接给预烘焙收纳动画
@@ -447,7 +450,8 @@ namespace HookPuppet
             {
                 func();
                 HookFacing::Update();   // 3.9.2：锁朝向到时释放
-                Compute();
+                Compute();              // 先收集真实出膛点 / 摆木偶
+                HookAim::Tick();        // 4.6.0：出膛回调与平滑牵引独立于木偶实例
                 Apply();
             }
             static inline REL::Relocation<decltype(thunk)> func;

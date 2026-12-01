@@ -49,13 +49,17 @@ namespace HookFacing
             if (!g_tdm || !p || !Settings::lockFacing) {
                 return;
             }
+            const bool already = g_held;   // 4.6.0：连发时 TDM 控制权只有一份，后发接管但不重置第一发的计时
             const auto r = g_tdm->RequestYawControl(SKSE::GetPluginHandle(), 0.0f);
-            g_since = Clock::now();
-            g_serial = HookAim::CurrentSerial();
-            g_yaw = p->GetAngleZ();
+            if (!already) {
+                g_since = Clock::now();
+                g_serial = HookAim::CurrentSerial();
+                g_yaw = p->GetAngleZ();
+            }
             g_held = r == TDM_API::APIResult::OK || r == TDM_API::APIResult::AlreadyGiven;
             if (Settings::hookLog) {
-                logger::info("[锁朝向 #{}] 请求 TDM 偏航控制：{}，朝向 {:.1f}°", g_serial, ResultName(r), g_yaw * 57.29578f);
+                logger::info("[锁朝向 #{}] 请求 TDM 偏航控制：{}，朝向 {:.1f}°{}", g_serial, ResultName(r),
+                    g_yaw * 57.29578f, already ? "（沿用上一发计时，后发接管）" : "");
             }
         }
 
@@ -165,7 +169,8 @@ namespace HookFacing
             return;
         }
         HookAim::Shot s;
-        if (HookAim::Get(s) && s.serial == g_serial &&
+        // 4.6.0：连发时后发接管锁朝向，允许用新一发的时间轴释放（>= 而非 ==），不再把上一发的释放吞掉
+        if (HookAim::Get(s) && s.serial >= g_serial &&
             std::chrono::duration<float>(Clock::now() - s.start).count() >= Settings::lockUntil) {
             Release("前冲结束");
         }

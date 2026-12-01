@@ -63,6 +63,9 @@ namespace Settings
     inline float      pullStopGap = 120.0f;      // 目标停在玩家身前的水平距离
     inline RE::FormID pullMarkSpell = 0xB51;     // 本插件：拉目标标记 SPEL
     inline RE::FormID dragSpell = 0xB907;        // EldenSkyrim.esp RimImpact_Drag
+    // 4.6.0：重目标的钩点处理与拉目标的平滑牵引
+    inline bool  heavySnap = false;       // Mass > 阈值时是否仍把钩点取目标身上（0 = 走场景射线，保持 3.9.2 自拉手感）
+    inline float dragDuration = 0.30f;    // 拉目标平滑牵引用时（秒；0 = 退回 4.5.x 的单次 SetPosition）
     // 动作时间轴（秒，自拉剪辑 0 s 起）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
     inline float pullLaunch = 0.20f, pullRelease = 1.18f, pullBack = 1.25f;
     inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解

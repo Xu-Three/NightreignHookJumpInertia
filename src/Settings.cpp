@@ -141,6 +141,9 @@ namespace Settings
             targetMaxRange = (std::max)(Float(S, "fTargetMaxRange", targetMaxRange), 200.0f);
             targetZOffset = Float(S, "fTargetZOffset", targetZOffset);
             pullStopGap = (std::max)(Float(S, "fPullStopGap", pullStopGap), 20.0f);
+            // 4.6.0：重目标钩点与平滑牵引
+            heavySnap = Bool(S, "bHeavySnap", heavySnap);
+            dragDuration = (std::max)(Float(S, "fDragDuration", dragDuration), 0.0f);
             pullLaunch = Float(S, "fPullLaunch", pullLaunch);
             pullRelease = Float(S, "fPullRelease", pullRelease);
             pullBack = Float(S, "fPullBack", pullBack);
@@ -169,6 +172,8 @@ namespace Settings
             pullEndEvents = List(S, "sPullEndEvents", pullEndEvents);
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);
+            logger::info("[钩爪] 拉目标：重目标钩点 {}，平滑牵引 {:.2f} s（0 = 单次瞬移）",
+                heavySnap ? "跟随目标" : "走场景射线", dragDuration);
             logger::info("[拉拽] 启用 {}，最晚 {:.2f} s 结束，名义 {:.0f} / 最大 {:.0f} 单位/s，用时 {:.2f}~{:.2f} s，停在钩点前 {:.0f}（只水平拉）",
                 pullEnabled, pullEnd, pullSpeedNominal, pullSpeedMax, pullMinTime, pullMaxTime, pullStopBefore);
         }

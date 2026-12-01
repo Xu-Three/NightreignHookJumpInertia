@@ -1,23 +1,34 @@
-# 追踪者钩爪跳惯性补丁（NightreignHookJumpInertia）
+# 追踪者技艺 SKSE 插件（NightreignWylderSkills.dll）
 
-追踪者技艺（`NightreignWylderSkills`）的**可选补丁**：一个独立的 SKSE 插件。钩爪跳滞空时出 BFCO 跳跃攻击，
-先保持钩爪跳的水平惯性，再平滑交给攻击动作自身的位移，而不是出招后马上垂直落地。
+追踪者技艺（`NightreignWylderSkills`）自带的 SKSE 插件，3.7.0 起随本 Mod 一起发布（不随环战技更新）。
+原独立补丁“追踪者钩爪跳惯性补丁”（`NightreignHookJumpInertia` 0.2.2）并入本插件，旧补丁需在 MO2 中禁用 / 删除
+（同时加载时本插件会在日志里警告）。
 
-- 版本：0.2.2（空中打桩：爆炸前已落地也照样炸飞；后撤衰减到 250 /s 后一直保持到落地；2026-11-14 云端编译成功（6f2385d）、已部署，未实机）
-- 部署目录：`mods\追踪者钩爪跳惯性补丁-Nightreign Hook Jump Inertia\`（`SKSE\Plugins\NightreignHookJumpInertia.dll` + `.ini`）。
-  MO2 中启用即生效，禁用即恢复原表现；不需要改 ESP，也不需要追踪者技艺重新构建。
-- 前置：SKSE64、Address Library（SE 1.5.97 已有）、追踪者技艺（读取其钩爪跳空中标记 `NightreignWylderSkills.esp:000B3A`；没有该插件时不工作）。
-- 编译：本机没有 C++ 工具链，用 GitHub Actions 云端编译（`.github/workflows/build.yml`，xmake + CommonLibSSE-NG，
-  CommonLib 提交与 Attack Animation Fling Fix NG 0.1.8 相同）。构建结果写回仓库 `ci-results` 分支。
+- 版本：跟随追踪者技艺（`xmake.lua` 的 `set_version` = `..\version.txt`，`deploy_plugin.py` 核对）。
+- 部署：`mods\黑夜君临追踪者技艺-Nightreign Wylder Skills\SKSE\Plugins\NightreignWylderSkills.dll` / `.pdb` / `.ini`。
+- 前置：SKSE64、Address Library（SE 1.5.97）。日志：`文档\My Games\Skyrim Special Edition\SKSE\NightreignWylderSkills.log`。
+- 模块：
+  | 模块 | 作用 |
+  | --- | --- |
+  | `HookAim`（3.7.0~4.6.0） | 钩爪轨迹：动作标记 MGEF B08 施加时只记施放时间；4.2.0 起从镜头前方打 `fAimRange`（默认 3000）射线取瞄点（镜头不可用回退固定前方），再从真实发射器口到瞄点打 **1 次** 射线取锚点（`bhkWorld::PickObject`，玩家碰撞组 + LOS 层）；钩爪视觉按“发射器 → 锚点”两点直线飞。**不再跑 240 Hz 逐段射线**（3.8.0 的卡顿来源），整个瞄准只花 2 次射线，且发生在动作起播之后，不阻塞热键 → 出动作。4.5.0 加 TDM 锁定目标 / Mass 分流；**4.6.0**：出膛回调改由 `HookAim::Tick()` 在主循环按剪辑时间轴独立触发（不再依赖 `HookPuppet` 是否收集到 ARTO 木偶），目标状态按施放序号缓存；`OnTargetHit` 改为 `fDragDuration` 秒的逐帧平滑牵引，钩索锚点每帧跟随目标 |
+  | `HookPuppet`（3.8.0，取代 3.7.0 `HookRope`；4.2.1/4.2.2 加源蒙皮） | 主循环两个调用点（SE 35565 + 0x748 / + 0x56D，同 Leash Framework 的 FrameHook）。3.8.0 木偶：逐帧摆放钩爪 NIF 里无控制器的 `NWS_PHead` / `NWS_PRope00~55`，从 `NWS_LaunchPt` 出膛、沿轨迹飞、松钩后拽到 `NWS_HandoverPt`。4.2.1 Phase 0：`bSkinHook=1` 时收集源蒙皮 `Body / Born00~73 / BoneEnd`，出膛到松钩把骨链摆成发射器口到钩爪头的直线；4.2.2 改为从源骨架根 `MechanicalSpace_02` 收集（外层 `NWS_HookMount` 仅诊断），并输出 `场景收集` / `源蒙皮驱动开始` 日志；找不到源骨自动退回木偶 |
+  | `HookFacing`（3.9.2 / 4.2.0） | 钩爪射击锁朝向：施放时用 TDM 模组接口 `IVTDM2::RequestYawControl` 拿偏航控制权（TDM 期间不按输入转身），自拉剪辑开始后 2.0 s / 钩爪跳 / 受击 / 3 s 兜底释放；`TDM_LockRotation` 图变量实测锁不住。4.2.0 起 `FaceYaw` 在出膛帧用 `SetPlayerYaw` 把角色转向镜头锚点（不用 `Actor::SetHeading`） |
+  | `HookPull`（4.0.0 / 4.1.0） | C 方案原型：自拉动作根位移清零，插件挂 `bhkCharProxyController` / `bhkCharRigidBodyController` 的 `SetLinearVelocityImpl`（槽 0x07），并在地面状态 `SimulateStatePhysics`（槽 8）后补写一次；在钩爪命中后 ~ 剪辑 1.90 s 内按实际命中点闭环驱动玩家水平速度（目标 = 钩点 − 100）。4.1.0 起 `NWS_HookJumpGo` 进入 `JumpHandoff`：当前水平速度 0.283 s smoothstep 到 888.65，保持到起跳段结束（0.45 s），解决起跳入场 0.1 s 停顿与 7 档速度不匹配；只水平拉，坡地 / 高台后续再做 |
+  | `Carry` / `Blast` | 原补丁 0.2.2：钩爪跳滞空攻击保持惯性、空中袭击桩柱爆炸冲量（下文） |
+- 参考（N 网调研 2026-11-24）：Leash Framework（N 网 187303，源码 github.com/asdasdduck/Skyrim-Leash-Framework，无许可证，只参考写法不复制代码）——
+  主循环调用点、按名字找节点、写世界变换后刷新包围体；Xyn's Simple Rope Arrow（77707，本整合包已装）——绳为 Beam 投射物、位移用 TranslateToRef（本项目不用）；
+  Pull Mastery（35134）/ Elden Rope（121797，基于 Xyn）均为 Papyrus 平移。没有现成的“射线判定 + 钩索两端贴合”SKSE 插件。
 
 ## 编译与部署流程
 
-1. 源码以本目录为准；推送用独立本地仓库 `.tools\ci-repos\NightreignHookJumpInertia`（复制本目录内容后提交，远端 `github.com/Xu-Three/NightreignHookJumpInertia`，私有）。
-   推送 / 查询用本机 git 凭据管理器的登录（GitHub 连接器无权创建或访问该仓库）。
-2. 推送 `main` 后 GitHub Actions 自动构建（约 30 分钟，大部分时间在编 CommonLibSSE-NG）；`.tools\ci-repos\ci_wait.sh` 等待完成并下载任务日志。
-3. `git fetch origin ci-results` 后运行 `python scripts\hook-jump-inertia\deploy.py`：校验状态与提交号、DLL 导出，部署 DLL / PDB，ini 不存在时才复制（保留调参）。
-- 构建记录：0.1.0 第一次（b6dc31d）失败——在 bash 里运行 xmake 平台被识别成 msys，directxmath / directxtk 不支持；改用 cmd 并指定 `-p windows -a x64`（47664e4）后成功，
-  DLL 532992 字节，导出 `SKSEPlugin_Load / Query / Version`，本插件源码无编译警告。
+1. 源码以本目录为准；推送用本地编译仓库 `.tools\ci-repos\NightreignHookJumpInertia`（名字沿用旧补丁；复制本目录内容后提交，
+   远端 `github.com/Xu-Three/NightreignHookJumpInertia`，私有），用本机 git 凭据管理器的登录。
+2. 推送 `main` 后 GitHub Actions 自动构建（约 30 分钟）；`.tools\ci-repos\ci_wait.sh` 等待完成并下载任务日志。
+3. `git fetch origin ci-results` 后运行 `python scripts\nightreign-skills\deploy_plugin.py`：核对源码与编译仓库一致、版本一致、
+   构建状态与提交号，部署 DLL / PDB；ini 由 `build.py` 复制（已存在不覆盖）。
+
+---
+以下为原独立补丁（0.1.0~0.2.2）的说明，3.7.0 起 ini 段名改为 `[Inertia]`，键名与默认值不变。
 
 ## 为什么需要
 
@@ -60,7 +71,17 @@ Papyrus 定时补冲量间隔不稳，会卡顿、滑步（3.3.3 撤回）；按
 | `src/Settings.*` | ini 读取 |
 | `src/Carry.*` | 事件监听、物理钩子、钩爪跳惯性 |
 | `src/Blast.*` | 0.2.0 空中打桩爆炸冲量 |
-| `NightreignHookJumpInertia.ini` | 默认设置（部署到 `SKSE\Plugins\`） |
+| `src/HookAim.*` | 3.7.0 钩爪射击命中判定；4.5.0 TDM 目标分流；4.6.0 出膛 `Tick` / 按发缓存目标 / 平滑牵引（`HookAim.cpp` 680+ 行，文件头写明未拆分原因） |
+| `src/HookPull.*` | 4.0.0 C 方案插件拉拽原型 + 4.1.0 钩爪跳水平交接（SetLinearVelocityImpl 槽 0x07） |
+| `src/HookFacing.*`、`src/TrueDirectionalMovementAPI.h` | 3.9.2 锁朝向（TDM 接口头文件为原作者提供，GPL-3.0 + Modding Exception） |
+| `src/HookPuppet.*` | 3.8.0 木偶钩爪 / 钩索驱动（取代 3.7.0 的 `HookRope`）；4.2.1/4.2.2 Phase 0 源蒙皮骨链 |
+| `NightreignWylderSkills.ini` | 默认设置（部署到 `SKSE\Plugins\`；`[General]` / `[Hook]` / `[Inertia]`） |
 | `.github/workflows/build.yml` | 云端编译 |
 
-日志：`文档\My Games\Skyrim Special Edition\SKSE\NightreignHookJumpInertia.log`（`bDebugLog=1` 时每次出招记录 0.1 / 0.3 / 0.6 s 的水平速度）。
+日志：`文档\My Games\Skyrim Special Edition\SKSE\NightreignWylderSkills.log`（`[Inertia] bDebugLog=1` 时每次出招记录 0.1 / 0.3 / 0.6 s 的水平速度；
+`[Hook] bLog=1` 时每次钩爪射击记录准心方向、飞行时间、钩点距离与分档、剪辑开始延迟、出膛点估计误差、松钩时与交接点的距离；
+4.0.0 起另有 `[拉拽 #n]`：开始时的钩点 / 目标 / 行程 / 时间窗，以及每 0.25 s 的距目标与写入速度；
+4.1.0 起还有 `[拉拽 #n] 钩爪跳交接`：起跳时的当前速度、过渡到 888.65 的参数与 0.2 s 间隔的实际水平速度；
+4.2.1 Phase 0 起有 `[钩爪 #n] 源蒙皮松钩`：骨链根数、发射器口到钩头距离与末端坐标；
+4.2.2 加 `场景收集` 与 `源蒙皮驱动开始`，用于判断插件是否拿到源骨 / 发射器口；
+4.6.0 起另有 `[牵引 #n]`：开始 / 完成 / 被新发接管，以及每 0.1 s 的期望与实际坐标偏差（判断 AI / 寻路是否把目标抢回））。

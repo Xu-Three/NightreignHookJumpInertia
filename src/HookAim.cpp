@@ -1,11 +1,42 @@
+// HookAim.cpp：钩爪瞄准、目标解析、出膛回调与拉目标牵引（4.6.0 起 680+ 行）。
+//   按仓库规范在此说明未拆分：这几部分共享同一套按施放序号缓存的状态
+//   （g_shot / g_targets / g_drag / g_published），跨 TU 拆分要额外做线程同步与接口，
+//   反而增加竞态风险；后续若继续膨胀，再按「牵引」单独拆出 HookDrag.*。
 #include "HookAim.h"
+#include "HookFacing.h"
+#include "HookPull.h"
 #include "Settings.h"
 #include "TrueDirectionalMovementAPI.h"
+
+#include <map>
 
 namespace HookAim
 {
     namespace
     {
+        // 4.6.0：目标状态按施放序号缓存，连发（日志实测 0.6 s 内有两发）不会串台。
+        struct TargetState
+        {
+            RE::NiPointer<RE::Actor> target;
+            bool   resolved = false;      // 解析任务已跑完
+            bool   pull = false;          // Mass <= 阈值 → 拉目标
+            bool   cancelled = false;     // 被后一发接管
+            float  mass = 0.0f;
+            float  distance = 0.0f;
+        };
+
+        // 4.6.0：平滑牵引（只在主循环 Tick 中读写，不需要锁）。
+        struct DragState
+        {
+            bool   active = false;
+            std::uint32_t serial = 0;
+            RE::NiPointer<RE::Actor> target;
+            RE::NiPoint3 from{}, to{};
+            Clock::time_point start{};
+            float  duration = 0.3f;
+            float  nextLog = 0.1f;
+        };
+
         RE::EffectSetting* g_marker = nullptr;
         std::mutex         g_lock;
         Shot               g_shot;
@@ -14,9 +45,20 @@ namespace HookAim
         TDM_API::IVTDM2*        g_tdm = nullptr;
         RE::SpellItem*          g_dragSpell = nullptr;   // EldenSkyrim.esp:00B907 RimImpact_Drag
         RE::SpellItem*          g_markSpell = nullptr;   // 本插件：拉目标动作标记
-        RE::NiPointer<RE::Actor> g_target;
-        bool                    g_pullTarget = false;
-        std::atomic<bool>       g_resolved{ false };
+        std::map<std::uint32_t, TargetState> g_targets;  // 4.6.0：只保留最近 4 发
+        Shot               g_published;                  // 4.6.0：Tick 算好的轨迹，HookPuppet 取用
+        RE::NiPoint3       g_launchPoint{};              // 4.6.0：HookPuppet 收集到的真实出膛点
+        std::uint32_t      g_launchSerial = 0;
+        bool               g_launchValid = false;
+        DragState          g_drag;                        // 只由主循环 Tick 访问
+        std::atomic<bool>  g_dragCancel{ false };         // OnCast（事件线程）通知取消上一发牵引
+
+        TargetState GetTarget(std::uint32_t a_serial)
+        {
+            std::lock_guard l(g_lock);
+            const auto it = g_targets.find(a_serial);
+            return it != g_targets.end() ? it->second : TargetState{};
+        }
 
         struct Hit
         {
@@ -154,56 +196,89 @@ namespace HookAim
             return r;
         }
 
-        // 4.5.0：施放瞬间在主线程解析 TDM 锁定目标。只读判定与施放标记都在主线程，
-        //   且早于 OAR 选动作（剪辑开始约在施放后 0.4 s），不会有时序竞态。
-        void ResolveTarget()
+        // 4.5.0 / 4.6.0：施放瞬间在主线程解析 TDM 锁定目标，按序号写入状态表；
+        //   早于 OAR 选动作（剪辑开始约在施放后 0.4 s）。各过滤分支都留原因日志，便于区分「没锁定」和「被过滤」。
+        void ResolveTarget(std::uint32_t a_serial)
         {
-            g_pullTarget = false;
-            g_target.reset();
-            g_resolved = false;
+            TargetState st;
+            st.resolved = true;
+            auto store = [&]() {
+                std::lock_guard l(g_lock);
+                g_targets[a_serial] = st;
+                while (g_targets.size() > 4) {
+                    g_targets.erase(g_targets.begin());
+                }
+            };
+            auto skip = [&](const char* a_why) {
+                if (Settings::hookLog) {
+                    logger::info("[钩爪 #{}] 目标解析跳过：{}", a_serial, a_why);
+                }
+                store();
+            };
             auto* player = RE::PlayerCharacter::GetSingleton();
-            if (!Settings::targetPull || !g_tdm || !player || !g_tdm->GetTargetLockState()) {
-                g_resolved = true;
+            if (!Settings::targetPull) {
+                skip("bTargetPull=0");
+                return;
+            }
+            if (!g_tdm) {
+                skip("TDM 接口不可用");
+                return;
+            }
+            if (!player || !g_tdm->GetTargetLockState()) {
+                skip("未锁定目标");
                 return;
             }
             auto ptr = g_tdm->GetCurrentTarget().get();
             RE::Actor* target = ptr.get();
             if (!target || target == player || target->IsDead(true)) {
-                g_resolved = true;
+                skip("目标无效 / 已死");
                 return;
             }
             const auto pp = player->GetPosition(), tp = target->GetPosition();
             const RE::NiPoint3 flat{ tp.x - pp.x, tp.y - pp.y, 0.0f };
             if (flat.Length() > Settings::targetMaxRange) {
-                g_resolved = true;
+                skip("超出 fTargetMaxRange");
                 return;
             }
             bool los = false;
             if (!player->HasLineOfSight(target, los) || !los) {
-                g_resolved = true;
+                skip("无视线 LOS");
                 return;
             }
             float mass = 999.0f;
             if (auto* av = target->AsActorValueOwner()) {
                 mass = av->GetActorValue(RE::ActorValue::kMass);
             }
-            g_target = ptr;
-            g_pullTarget = mass <= Settings::targetMassLimit;
-            if (g_pullTarget && g_markSpell) {
+            st.target = ptr;
+            st.mass = mass;
+            st.distance = flat.Length();
+            st.pull = mass <= Settings::targetMassLimit;
+            // 只有仍是最新一发才施放标记：旧发的延迟任务不会给新发挂上拉目标标记
+            if (st.pull && g_markSpell && a_serial == CurrentSerial()) {
                 if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
                     caster->CastSpellImmediate(g_markSpell, false, player, 1.0f, false, 0.0f, player);
                 }
             }
             if (Settings::hookLog) {
-                logger::info("[钩爪 #{}] 锁定目标：质量 {:.1f}，距离 {:.0f}，{}", CurrentSerial(), mass, flat.Length(),
-                    g_pullTarget ? "拉目标（原地动作）" : "自拉（固定前冲）");
+                logger::info("[钩爪 #{}] 锁定目标：质量 {:.1f}，距离 {:.0f}，{}", a_serial, mass, flat.Length(),
+                    st.pull ? "拉目标（原地动作）" : "自拉（固定前冲）");
+                if (!st.pull) {
+                    logger::info("[钩爪 #{}] 重目标：钩点走场景射线（bHeavySnap={}）", a_serial, Settings::heavySnap ? 1 : 0);
+                }
             }
-            g_resolved = true;
+            store();
         }
 
         void OnCast(Clock::time_point a_eventTime)
         {
             std::lock_guard l(g_lock);
+            // 4.6.0：新发接管旧发——旧发的目标状态标为取消，未完成的平滑牵引由 TickDrag 收尾
+            if (g_shot.serial) {
+                const auto it = g_targets.find(g_shot.serial);
+                if (it != g_targets.end()) {
+                    it->second.cancelled = true;
+                }
+            }
             Shot shot;
             shot.serial = g_shot.serial + 1;
             shot.cast = a_eventTime;
@@ -211,6 +286,9 @@ namespace HookAim
             shot.release = Settings::pullRelease;
             shot.back = Settings::pullBack;
             g_shot = std::move(shot);
+            g_launchValid = false;
+            g_published = Shot{};
+            g_dragCancel = true;
         }
 
         class ApplySink : public RE::BSTEventSink<RE::TESMagicEffectApplyEvent>
@@ -234,10 +312,11 @@ namespace HookAim
                 }
                 // 3.9.1：这里只记施放时间（不碰游戏状态，线程无关）；射线在出膛那一帧由 HookPuppet 在主线程调 Trace
                 OnCast(Clock::now());
-                // 4.5.0：目标解析与拉目标标记施放必须早于 OAR 选动作，排到主线程（同 HookFacing）
-                g_resolved = false;
+                // 4.5.0 / 4.6.0：目标解析与拉目标标记施放必须早于 OAR 选动作，排到主线程（同 HookFacing）；
+                //   捕获施放序号，连发时旧任务只写自己的槽，不会覆盖新发目标。
+                const auto serial = CurrentSerial();
                 if (auto* tasks = SKSE::GetTaskInterface()) {
-                    tasks->AddTask([]() { ResolveTarget(); });
+                    tasks->AddTask([serial]() { ResolveTarget(serial); });
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -330,10 +409,12 @@ namespace HookAim
             aim = { pos.x + c * Settings::aimRight + s * Settings::aimAhead,
                 pos.y - s * Settings::aimRight + c * Settings::aimAhead, pos.z + Settings::aimUp };
         }
-        // 4.5.0：有 TDM 锁定目标时钩点直接取目标身上，跳过 LOS 层场景射线
+        // 4.5.0 / 4.6.0：轻目标（或 bHeavySnap=1）钩点直接取目标身上，跳过 LOS 层场景射线
         //   （LOS 层打不到 actor，实机表现为钩爪穿过敌人打到身后地面）。
-        if (g_resolved && g_target) {
-            const auto tp = g_target->GetPosition();
+        //   Mass > 阈值且 bHeavySnap=0 时不进此分支：钩点贴脸但玩家仍固定前冲 1375 会违和。
+        const auto ts = GetTarget(a_io.serial);
+        if (ts.resolved && ts.target && !ts.cancelled && (ts.pull || Settings::heavySnap)) {
+            const auto tp = ts.target->GetPosition();
             a_io.origin = a_origin;
             a_io.path.clear();
             a_io.anchor = RE::NiPoint3(tp.x, tp.y, tp.z + Settings::targetZOffset);
@@ -344,7 +425,7 @@ namespace HookAim
             a_io.path.push_back({ a_io.tEnd, a_io.anchor });
             if (Settings::hookLog) {
                 logger::info("[钩爪 #{}] 锁定目标钩点：飞行 {:.3f} s，{}，目标 ({:.0f}, {:.0f}, {:.0f})",
-                    a_io.serial, a_io.tEnd, g_pullTarget ? "拉目标" : "自拉", tp.x, tp.y, tp.z);
+                    a_io.serial, a_io.tEnd, ts.pull ? "拉目标" : "自拉（重目标 bHeavySnap=1）", tp.x, tp.y, tp.z);
             }
             return;
         }
@@ -395,13 +476,146 @@ namespace HookAim
         }
     }
 
-    void OnTargetHit()
+    // 4.6.0：平滑牵引，每帧由 Tick() 在主线程驱动。目标处于 RimImpact_Drag 硬直期间，
+    //   逐帧写 SetPosition（第二参数 true 更新角色控制器）；日志同时记录期望 / 实际偏差，判断是否被 AI 抢回。
+    void TickDrag()
     {
-        if (!g_resolved || !g_pullTarget || !g_target) {
+        if (g_dragCancel.exchange(false)) {
+            if (g_drag.active && Settings::hookLog) {
+                logger::info("[牵引 #{}] 被新一次施放接管", g_drag.serial);
+            }
+            g_drag = DragState{};
+        }
+        if (!g_drag.active) {
+            return;
+        }
+        auto* target = g_drag.target.get();
+        if (!target || target->IsDead(true)) {
+            if (Settings::hookLog) {
+                logger::info("[牵引 #{}] 目标失效，提前结束", g_drag.serial);
+            }
+            g_drag = DragState{};
+            return;
+        }
+        const float elapsed = std::chrono::duration<float>(Clock::now() - g_drag.start).count();
+        const float u = std::clamp(elapsed / (std::max)(g_drag.duration, 0.01f), 0.0f, 1.0f);
+        const float e = u * u * (3.0f - 2.0f * u);
+        const auto want = g_drag.from + (g_drag.to - g_drag.from) * e;
+        target->SetPosition(want, true);
+        if (Settings::hookLog && elapsed >= g_drag.nextLog) {
+            const auto actual = target->GetPosition();
+            logger::info("[牵引 #{}] {:.2f} s：期望 ({:.0f}, {:.0f})，实际 ({:.0f}, {:.0f})，偏差 {:.1f}",
+                g_drag.serial, elapsed, want.x, want.y, actual.x, actual.y,
+                RE::NiPoint3(actual.x - want.x, actual.y - want.y, 0.0f).Length());
+            g_drag.nextLog = elapsed + 0.1f;
+        }
+        if (u >= 1.0f) {
+            target->SetPosition(g_drag.to, true);
+            const auto actual = target->GetPosition();
+            if (Settings::hookLog) {
+                logger::info("[牵引 #{}] 完成：终点偏差 {:.1f}", g_drag.serial,
+                    RE::NiPoint3(actual.x - g_drag.to.x, actual.y - g_drag.to.y, 0.0f).Length());
+            }
+            g_drag = DragState{};
+        }
+    }
+
+    // 4.6.0：出膛回调独立于 ARTO 木偶实例（4.5.1 的 -Pull 动作缺特效时整条链路会被跳过）。
+    void Tick()
+    {
+        TickDrag();
+        Shot s;
+        if (!Get(s)) {
+            return;
+        }
+        {
+            std::lock_guard l(g_lock);
+            if (g_shot.serial != s.serial || g_shot.fired) {
+                return;
+            }
+        }
+        const float t = std::chrono::duration<float>(Clock::now() - s.start).count();
+        if (t < s.launch) {
+            return;
+        }
+        {
+            std::lock_guard l(g_lock);
+            if (g_shot.fired) {
+                return;
+            }
+            g_shot.fired = true;
+        }
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player) {
+            return;
+        }
+        // 出膛点优先用 HookPuppet 收集到的真实 NWS_LaunchPt；没收集到时用相对角色的估计点
+        RE::NiPoint3 origin;
+        {
+            std::lock_guard l(g_lock);
+            if (g_launchValid && g_launchSerial == s.serial) {
+                origin = g_launchPoint;
+            } else {
+                const auto p = player->GetPosition();
+                const float yaw = player->GetAngleZ();
+                const float sn = std::sin(yaw), cs = std::cos(yaw);
+                origin = { p.x + cs * Settings::mouthRight + sn * Settings::mouthAhead,
+                    p.y - sn * Settings::mouthRight + cs * Settings::mouthAhead, p.z + Settings::mouthUp };
+            }
+        }
+        Shot traj = s;
+        Trace(player, origin, traj);
+        if (Settings::aimTurn) {
+            const auto p = player->GetPosition();
+            const float fx = traj.anchor.x - p.x, fy = traj.anchor.y - p.y;
+            if (fx * fx + fy * fy > 100.0f) {
+                HookFacing::FaceYaw(std::atan2(fx, fy));
+            }
+        }
+        HookPull::Begin(player, traj);
+        OnTargetHit(traj);
+        {
+            std::lock_guard l(g_lock);
+            g_published = traj;
+        }
+    }
+
+    bool GetTrajectory(std::uint32_t a_serial, Shot& a_out)
+    {
+        std::lock_guard l(g_lock);
+        if (g_published.serial != a_serial) {
+            return false;
+        }
+        a_out = g_published;
+        return true;
+    }
+
+    void SetLaunchPoint(std::uint32_t a_serial, const RE::NiPoint3& a_pos)
+    {
+        std::lock_guard l(g_lock);
+        g_launchPoint = a_pos;
+        g_launchSerial = a_serial;
+        g_launchValid = true;
+    }
+
+    bool GetDragAnchor(std::uint32_t a_serial, RE::NiPoint3& a_out)
+    {
+        if (!g_drag.active || g_drag.serial != a_serial || !g_drag.target) {
+            return false;
+        }
+        const auto p = g_drag.target->GetPosition();
+        a_out = { p.x, p.y, p.z + Settings::targetZOffset };
+        return true;
+    }
+
+    void OnTargetHit(const Shot& a_shot)
+    {
+        const auto ts = GetTarget(a_shot.serial);
+        if (!ts.resolved || !ts.pull || !ts.target || ts.cancelled) {
             return;
         }
         auto* player = RE::PlayerCharacter::GetSingleton();
-        auto* target = g_target.get();
+        auto* target = ts.target.get();
         if (!player || !target || target->IsDead(true)) {
             return;
         }
@@ -414,11 +628,36 @@ namespace HookAim
         const RE::NiPoint3 flat{ tp.x - pp.x, tp.y - pp.y, 0.0f };
         const float h = flat.Length();
         const float stop = Settings::pullStopGap;
-        if (h > stop + 1.0f) {
-            target->SetPosition(RE::NiPoint3(pp.x + flat.x / h * stop, pp.y + flat.y / h * stop, tp.z), true);
+        // 4.6.0：目标已经比停距更近时不移动，也不再打印误导性的「拉目标到身前」
+        if (h <= stop + 1.0f) {
+            if (Settings::hookLog) {
+                logger::info("[钩爪 #{}] 目标已在身前（原距 {:.0f} ≤ 停距 {:.0f}），跳过拉取", a_shot.serial, h, stop);
+            }
+            return;
         }
+        const RE::NiPoint3 to{ pp.x + flat.x / h * stop, pp.y + flat.y / h * stop, tp.z };
+        if (Settings::dragDuration <= 0.0f) {
+            target->SetPosition(to, true);
+            if (Settings::hookLog) {
+                logger::info("[钩爪 #{}] 拉目标到身前（单次）：原距 {:.0f}，停在 {:.0f}", a_shot.serial, h, stop);
+            }
+            return;
+        }
+        if (g_drag.active && Settings::hookLog) {
+            logger::info("[牵引 #{}] 被新一次命中接管", g_drag.serial);
+        }
+        g_drag = DragState{};
+        g_drag.active = true;
+        g_drag.serial = a_shot.serial;
+        g_drag.target = ts.target;
+        g_drag.from = tp;
+        g_drag.to = to;
+        g_drag.start = Clock::now();
+        g_drag.duration = Settings::dragDuration;
+        g_drag.nextLog = 0.1f;
         if (Settings::hookLog) {
-            logger::info("[钩爪] 拉目标到身前：原距 {:.0f}，停在 {:.0f}", h, stop);
+            logger::info("[牵引 #{}] 开始：原距 {:.0f} → 停在 {:.0f}，用时 {:.2f} s",
+                a_shot.serial, h, stop, g_drag.duration);
         }
     }
 
