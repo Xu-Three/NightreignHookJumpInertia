@@ -15,4 +15,5 @@ namespace HookPull
     void Begin(RE::PlayerCharacter* a_player, const HookAim::Shot& a_shot);   // HookPuppet 在出膛帧算完轨迹后调用
     void End(const char* a_why);
     void Apply(RE::bhkCharacterController* a_cc, RE::hkVector4& a_io);        // 物理步：active 时改写水平速度
+    bool IsInAir();       // 4.8.0：由空中 / 起跳状态物理模拟钩子维护，替代会闪烁的 bInJumpState
 }

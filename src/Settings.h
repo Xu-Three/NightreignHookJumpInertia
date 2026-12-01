@@ -71,6 +71,9 @@ namespace Settings
     inline RE::FormID breakAttackSpell = 0x00D71;  // EldenSkyrim.esp AttackBlockBroken（Self，施放给玩家）
     inline RE::FormID blockBrokenSpell = 0x00B910; // EldenSkyrim.esp RimImpact_BlockBroken（Touch，施放给目标）
     inline bool  breakOnHit = true;                // 钩爪到达锚点时施放破防（无伤害）
+    // 4.8.0 空中施放
+    inline RE::FormID airCastSpell = 0xB56;        // 本插件：空中施放标记 SPEL（SKSE 只在物理离地时挂）
+    inline bool  airDiag = true;                   // 空中诊断日志（离地状态 / 水平速度来源 / 落地时刻）
     // 动作时间轴（秒，自拉剪辑 0 s 起）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
     inline float pullLaunch = 0.20f, pullRelease = 1.18f, pullBack = 1.25f;
     inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解

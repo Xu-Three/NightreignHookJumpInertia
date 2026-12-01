@@ -39,12 +39,19 @@ namespace HookPull
         State              g_state;
         std::mutex         g_lock;
         std::atomic<bool>  g_active{ false };
+        // 4.8.0：由空中 / 起跳状态物理模拟钩子维护的「是否离地」标志。
+        //   不读 bInJumpState（0.4.1 实测 BfcoJumpStop 会清掉再置位，注入阶段会闪烁），
+        //   这个标志每个物理步都由实际状态更新，供 HookAim 判定空中施放。
+        std::atomic<bool>  g_airborne{ false };
+        std::atomic<bool>  g_airDiagLogged{ false };   // 每次拉拽只打一条空中速度来源日志
 
         using SetLinearVelocityFn = void (*)(RE::bhkCharacterController*, const RE::hkVector4&);
         using SimulateFn = void (*)(RE::bhkCharacterState*, RE::bhkCharacterController*);
         SetLinearVelocityFn g_origProxy = nullptr;
         SetLinearVelocityFn g_origRigid = nullptr;
         SimulateFn          g_origGround = nullptr;
+        SimulateFn          g_origInAir = nullptr;
+        SimulateFn          g_origJumping = nullptr;
 
         float Seconds(Clock::time_point a_from)
         {
@@ -71,10 +78,19 @@ namespace HookPull
         if (!Settings::pullEnabled || !a_player || !a_shot.serial) {
             return;
         }
+        // 4.8.0 定稿：钩爪没命中场景或目标时不位移（地面同样生效）。
+        //   人仍按原有跳跃 / 重力惯性运动，只是不被钩爪拉，不是定格。
+        if (!a_shot.hit) {
+            if (Settings::hookLog) {
+                logger::info("[拉拽 #{}] 未命中（停在空中）：不位移，保留原物理惯性", a_shot.serial);
+            }
+            return;
+        }
         auto* cc = a_player->GetCharController();
         if (!cc) {
             return;
         }
+        g_airDiagLogged.store(false, std::memory_order_relaxed);
 
         const auto pos = a_player->GetPosition();
         const auto anchor = a_shot.anchor;
@@ -364,15 +380,57 @@ namespace HookPull
             g_origRigid(a_this, v);
         }
 
+        // 4.8.0：空中 / 起跳状态的物理模拟钩子。
+        //   Carry::Install() 先挂了同一个槽 8，write_vfunc 返回的是它的 thunk，链式调用保留钩爪跳惯性 / 打桩冲量；
+        //   本钩子只更新「是否离地」标志并做水平速度兜底，不动竖直速度（重力照常）。
+        void AirHookCommon(RE::bhkCharacterController* a_cc, const char* a_state)
+        {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player || player->GetCharController() != a_cc) {
+                return;
+            }
+            const bool wasAir = g_airborne.exchange(true, std::memory_order_relaxed);
+            if (!wasAir && Settings::airDiag && Settings::hookLog) {
+                logger::info("[空中] 进入{}状态（物理步），钩爪自拉只写水平速度", a_state);
+            }
+            if (!g_active.load(std::memory_order_relaxed)) {
+                return;
+            }
+            RE::hkVector4 v;
+            v.quad = a_cc->outVelocity.quad;
+            Apply(a_cc, v);
+            a_cc->outVelocity.quad = v.quad;
+            if (Settings::airDiag && Settings::hookLog &&
+                !g_airDiagLogged.exchange(true, std::memory_order_relaxed)) {
+                logger::info("[空中] {}状态水平速度由 HookPull 写入（Carry 惯性 / 引擎竖直保留）", a_state);
+            }
+        }
+
+        void InAirHook(RE::bhkCharacterState* a_this, RE::bhkCharacterController* a_cc)
+        {
+            g_origInAir(a_this, a_cc);
+            AirHookCommon(a_cc, "空中");
+        }
+
+        void JumpingHook(RE::bhkCharacterState* a_this, RE::bhkCharacterController* a_cc)
+        {
+            g_origJumping(a_this, a_cc);
+            AirHookCommon(a_cc, "起跳");
+        }
+
         // 兜底：地面状态算完本步速度后再写一次（同 Carry 挂空中 / 起跳状态的位置）。
         // 若 SetLinearVelocityImpl 被别的系统随后覆盖，这一写能保证本步仍按拉拽速度移动。
         void GroundHook(RE::bhkCharacterState* a_this, RE::bhkCharacterController* a_cc)
         {
             g_origGround(a_this, a_cc);
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (player && player->GetCharController() == a_cc &&
+                g_airborne.exchange(false, std::memory_order_relaxed) && Settings::airDiag && Settings::hookLog) {
+                logger::info("[空中] 落地：回到地面状态（离地标志清除）");
+            }
             if (!g_active.load(std::memory_order_relaxed)) {
                 return;
             }
-            auto* player = RE::PlayerCharacter::GetSingleton();
             if (!player || player->GetCharController() != a_cc) {
                 return;
             }
@@ -397,7 +455,17 @@ namespace HookPull
         g_origRigid = reinterpret_cast<SetLinearVelocityFn>(rigidVtbl.write_vfunc(kSetLinearVelocitySlot, RigidHook));
         REL::Relocation<std::uintptr_t> groundVtbl{ RE::VTABLE_bhkCharacterStateOnGround[0] };
         g_origGround = reinterpret_cast<SimulateFn>(groundVtbl.write_vfunc(0x8, GroundHook));
-        logger::info("[拉拽] 已挂接 SetLinearVelocityImpl（proxy / rigidbody，槽 {:X}）与地面状态物理模拟（槽 8）", kSetLinearVelocitySlot);
+        // 4.8.0：空中 / 起跳状态也挂槽 8（链式调用 Carry 的 thunk，保留惯性逻辑）
+        REL::Relocation<std::uintptr_t> inAirVtbl{ RE::VTABLE_bhkCharacterStateInAir[0] };
+        g_origInAir = reinterpret_cast<SimulateFn>(inAirVtbl.write_vfunc(0x8, InAirHook));
+        REL::Relocation<std::uintptr_t> jumpingVtbl{ RE::VTABLE_bhkCharacterStateJumping[0] };
+        g_origJumping = reinterpret_cast<SimulateFn>(jumpingVtbl.write_vfunc(0x8, JumpingHook));
+        logger::info("[拉拽] 已挂接 SetLinearVelocityImpl（槽 {:X}）与地面 / 空中 / 起跳状态物理模拟（槽 8）", kSetLinearVelocitySlot);
+    }
+
+    bool IsInAir()
+    {
+        return g_airborne.load(std::memory_order_relaxed);
     }
 
     void OnGameLoaded()

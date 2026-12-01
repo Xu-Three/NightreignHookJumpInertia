@@ -21,6 +21,7 @@ namespace HookAim
             bool   resolved = false;      // 解析任务已跑完
             bool   pull = false;          // Mass <= 阈值 → 拉目标
             bool   cancelled = false;     // 被后一发接管
+            bool   airborne = false;      // 4.8.0：施放时由物理状态钩子判定离地
             float  mass = 0.0f;
             float  distance = 0.0f;
         };
@@ -48,6 +49,7 @@ namespace HookAim
         RE::SpellItem*          g_lockMarkSpell = nullptr;   // 4.7.0：锁定但不拉拽自拉标记
         RE::SpellItem*          g_breakAttackSpell = nullptr; // 4.7.0：000D71（Self，给玩家）
         RE::SpellItem*          g_blockBrokenSpell = nullptr; // 4.7.0：00B910（Touch，给目标）
+        RE::SpellItem*          g_airCastSpell = nullptr;     // 4.8.0：本插件 B56 空中施放标记
         std::map<std::uint32_t, TargetState> g_targets;  // 4.6.0：只保留最近 4 发
         Shot               g_published;                  // 4.6.0：Tick 算好的轨迹，HookPuppet 取用
         RE::NiPoint3       g_launchPoint{};              // 4.6.0：HookPuppet 收集到的真实出膛点
@@ -215,6 +217,20 @@ namespace HookAim
         {
             TargetState st;
             st.resolved = true;
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            // 4.8.0 定稿：不读会闪烁的 bInJumpState，改由 HookPull 的空中 / 起跳物理钩子维护离地标志。
+            //   空中施放标记必须在所有 skip 之前挂（未锁定空中也要），OAR 在动作开始时判断一次。
+            st.airborne = HookPull::IsInAir();
+            if (st.airborne && player && g_airCastSpell && a_serial == CurrentSerial()) {
+                if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
+                    caster->CastSpellImmediate(g_airCastSpell, false, player, 1.0f, false, 0.0f, player);
+                }
+            }
+            if (Settings::airDiag && Settings::hookLog) {
+                logger::info("[钩爪 #{}] 空中诊断：施放瞬间物理离地 {}，空中标记 {}", a_serial,
+                    st.airborne ? "是（统一自拉）" : "否（地面分支）",
+                    g_airCastSpell ? "已施放" : "记录缺失");
+            }
             auto store = [&]() {
                 std::lock_guard l(g_lock);
                 g_targets[a_serial] = st;
@@ -228,7 +244,6 @@ namespace HookAim
                 }
                 store();
             };
-            auto* player = RE::PlayerCharacter::GetSingleton();
             if (!Settings::targetPull) {
                 skip("bTargetPull=0");
                 return;
@@ -266,6 +281,13 @@ namespace HookAim
             st.mass = mass;
             st.distance = flat.Length();
             st.pull = mass <= Settings::targetMassLimit;
+            // 4.8.0 定稿：空中不设计拉人分支，一律统一自拉（不分质量 / 格挡）。
+            if (st.airborne && st.pull) {
+                st.pull = false;
+                if (Settings::hookLog) {
+                    logger::info("[钩爪 #{}] 空中施放：不拉人，统一按钩点水平自拉", a_serial);
+                }
+            }
             // 4.7.0：格挡中的目标不会被拉近，按重目标自拉处理（原版：破坏防御力量可观，但拉不动）
             if (st.pull && target->IsBlocking()) {
                 st.pull = false;
@@ -389,9 +411,10 @@ namespace HookAim
         g_lockMarkSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::lockMarkSpell, Settings::plugin) : nullptr;
         g_breakAttackSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::breakAttackSpell, "EldenSkyrim.esp") : nullptr;
         g_blockBrokenSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::blockBrokenSpell, "EldenSkyrim.esp") : nullptr;
-        logger::info("[钩爪] TDM {}，牵引硬直 {}，拉目标标记 {}，锁定自拉标记 {}，破防 {}/{}", g_tdm ? "OK" : "无",
-            g_dragSpell ? "OK" : "无", g_markSpell ? "OK" : "无", g_lockMarkSpell ? "OK" : "无",
-            g_breakAttackSpell ? "OK" : "无", g_blockBrokenSpell ? "OK" : "无");
+        g_airCastSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::airCastSpell, Settings::plugin) : nullptr;
+        logger::info("[钩爪] TDM {}，牵引硬直 {}，拉目标标记 {}，锁定自拉标记 {}，破防 {}/{}，空中标记 {}",
+            g_tdm ? "OK" : "无", g_dragSpell ? "OK" : "无", g_markSpell ? "OK" : "无", g_lockMarkSpell ? "OK" : "无",
+            g_breakAttackSpell ? "OK" : "无", g_blockBrokenSpell ? "OK" : "无", g_airCastSpell ? "OK" : "无");
         if (!g_marker) {
             logger::warn("[钩爪] 找不到动作标记（未启用追踪者技艺？），钩爪模块不工作");
             return;
@@ -416,6 +439,18 @@ namespace HookAim
     {
         const auto pos = a_player->GetPosition();
         const float yaw = a_player->GetAngleZ();
+        const auto ts = GetTarget(a_io.serial);
+        // 4.8.0 定稿：空中不做垂直轴移动，钩爪 / 钩索视觉也保持水平 —— 锚点与整条 path 的 Z 钳到出膛点高度。
+        //   只在空中生效，地面 4.4.0 强制下落扎地行为不变。
+        auto clampAir = [&]() {
+            if (!ts.airborne) {
+                return;
+            }
+            a_io.anchor.z = a_origin.z;
+            for (auto& smp : a_io.path) {
+                smp.p.z = a_origin.z;
+            }
+        };
         RE::NiPoint3 aim;
         bool cameraAim = false;
         if (Settings::aimCamera) {
@@ -435,23 +470,33 @@ namespace HookAim
             aim = { pos.x + c * Settings::aimRight + s * Settings::aimAhead,
                 pos.y - s * Settings::aimRight + c * Settings::aimAhead, pos.z + Settings::aimUp };
         }
+        // 4.8.0 定稿：空中瞄点钳到出膛高度。镜头射线本身从镜头出发（可仰可俯），
+        //   但钩爪从出膛点起必须水平飞出；钳 z 后第二次射线与整条轨迹都是水平线。
+        if (ts.airborne) {
+            aim.z = a_origin.z;
+        }
         // 4.5.0 / 4.6.0：轻目标（或 bHeavySnap=1）钩点直接取目标身上，跳过 LOS 层场景射线
         //   （LOS 层打不到 actor，实机表现为钩爪穿过敌人打到身后地面）。
         //   Mass > 阈值且 bHeavySnap=0 时不进此分支：钩点贴脸但玩家仍固定前冲 1375 会违和。
-        const auto ts = GetTarget(a_io.serial);
-        if (ts.resolved && ts.target && !ts.cancelled && (ts.pull || Settings::heavySnap)) {
+        // 4.8.0：空中锁定目标也走钩点分支（不依赖 bHeavySnap），只取目标的水平方向、Z 钳平到出膛高度。
+        if (ts.resolved && ts.target && !ts.cancelled && (ts.pull || Settings::heavySnap || ts.airborne)) {
             const auto tp = ts.target->GetPosition();
             a_io.origin = a_origin;
             a_io.path.clear();
             a_io.anchor = RE::NiPoint3(tp.x, tp.y, tp.z + Settings::targetZOffset);
             a_io.hit = true;
+            clampAir();      // 先钳平再按水平距离算飞行时间，空中的高差不会把 tEnd 拉长
             const float d = (a_io.anchor - a_origin).Length();
             a_io.tEnd = std::clamp(d / Settings::speed, 0.02f, 1.2f);
             a_io.path.push_back({ 0.0f, a_origin });
             a_io.path.push_back({ a_io.tEnd, a_io.anchor });
+            if (Settings::airDiag && ts.airborne && Settings::hookLog) {
+                logger::info("[钩爪 #{}] 空中锚点钳平到出膛高度 {:.0f}（钩爪 / 钩索水平）", a_io.serial, a_origin.z);
+            }
             if (Settings::hookLog) {
+                const char* mode = ts.pull ? "拉目标" : (ts.airborne ? "空中自拉（不拉人）" : "自拉（重目标 bHeavySnap=1）");
                 logger::info("[钩爪 #{}] 锁定目标钩点：飞行 {:.3f} s，{}，目标 ({:.0f}, {:.0f}, {:.0f})",
-                    a_io.serial, a_io.tEnd, ts.pull ? "拉目标" : "自拉（重目标 bHeavySnap=1）", tp.x, tp.y, tp.z);
+                    a_io.serial, a_io.tEnd, mode, tp.x, tp.y, tp.z);
             }
             return;
         }
@@ -464,6 +509,8 @@ namespace HookAim
         int  layer = hookHit.layer;
         int  rays = cameraAim ? 2 : 1;
         bool dropped = false;
+        // 4.8.0：空中不做强制下落。下落段本来就是为「扎到地面」设计的，会破坏钩爪 / 钩索水平；
+        //   水平射线没碰到东西就按未命中处理，由 HookPull::Begin 的 !hit 早退不位移（人仍按跳跃惯性运动）。
         if (hookHit.hit) {
             a_io.anchor = hookHit.point;
             a_io.hit = true;
@@ -471,7 +518,7 @@ namespace HookAim
             a_io.tEnd = std::clamp(dist / Settings::speed, 0.02f, 1.2f);
             a_io.path.push_back({ 0.0f, a_origin });
             a_io.path.push_back({ a_io.tEnd, a_io.anchor });
-        } else if (Settings::forceDrop) {
+        } else if (Settings::forceDrop && !ts.airborne) {
             dropped = true;
             const float tStraight = Settings::range / Settings::speed;
             const auto drop = ForceDrop(a_player, a_origin, dir, tStraight);
@@ -492,6 +539,11 @@ namespace HookAim
             a_io.tEnd = std::clamp(dist / Settings::speed, 0.02f, 1.2f);
             a_io.path.push_back({ 0.0f, a_origin });
             a_io.path.push_back({ a_io.tEnd, a_io.anchor });
+        }
+        clampAir();   // 4.8.0：场景 / 停在空中（地面还有强制下落）各路径统一钳平锚点与整条 path 的 Z
+        if (Settings::airDiag && ts.airborne && Settings::hookLog) {
+            logger::info("[钩爪 #{}] 空中轨迹：Z 钳平到出膛高度 {:.0f}，水平射线{}",
+                a_io.serial, a_origin.z, a_io.hit ? "命中" : "未命中（不位移，保留跳跃惯性）");
         }
         if (Settings::hookLog) {
             const float hx = a_io.anchor.x - pos.x, hy = a_io.anchor.y - pos.y;
@@ -638,7 +690,12 @@ namespace HookAim
         const auto ts = GetTarget(s.serial);
         // 4.7.0 方案 A：只有「锁定但不拉拽」（重目标 / 格挡中目标）才启用插件按钩点驱动；
         //   未锁定自拉仍用动作自带的 1375 前冲，拉目标由下面的 OnTargetHit 牵引。
-        if (ts.resolved && ts.target && !ts.cancelled && !ts.pull) {
+        // 4.8.0 定稿：空中一律自拉，-Air / -AirLock / -AirLanded 三套动作的根位移都已清零，
+        //   必须全部交给 HookPull 水平驱动；Begin() 里的 !hit 早退保证没钩到东西时不位移。
+        if (!ts.cancelled && !ts.pull && (ts.airborne || (ts.resolved && ts.target))) {
+            if (Settings::airDiag && ts.airborne && Settings::hookLog) {
+                logger::info("[钩爪 #{}] 空中自拉交给 HookPull 水平驱动（未命中则不位移）", s.serial);
+            }
             HookPull::Begin(player, traj);
         }
         // 4.7.0：钩爪到达锚点（launch + tEnd）时施放破防，无伤害；失衡由动作里的标记版注释承担
