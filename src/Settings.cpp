@@ -170,9 +170,11 @@ namespace Settings
             jumpHandoffTime = (std::max)(Float(S, "fJumpHandoffTime", jumpHandoffTime), jumpBlendTime + 0.02f);
             jumpForwardSpeed = (std::max)(Float(S, "fJumpForwardSpeed", jumpForwardSpeed), 100.0f);
             pullEndEvents = List(S, "sPullEndEvents", pullEndEvents);
-            // 4.8.0 空中施放诊断
+            // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
             airDiag = Bool(S, "bAirDiag", airDiag);
-            logger::info("[钩爪] 空中施放诊断 {}", airDiag ? "开" : "关");
+            airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
+            logger::info("[钩爪] 空中施放诊断 {}，命中判定 {}", airDiag ? "开" : "关",
+                airFlatAim ? "强制水平（4.8.0 旧行为）" : "3D 可扎地面");
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);
             logger::info("[钩爪] 拉目标：重目标钩点 {}，平滑牵引 {:.2f} s（0 = 单次瞬移）",

@@ -104,7 +104,11 @@ namespace HookPull
             return;
         }
         const float ux = dx / len, uy = dy / len;
-        RE::NiPoint3 target{ anchor.x - ux * Settings::pullStopBefore, anchor.y - uy * Settings::pullStopBefore, pos.z };
+        // 4.8.1：钩点水平距离小于停距时（空中朝下看、钩点几乎在脚下），原本「钩点 − 100」
+        //   会把目标算到角色身后、把人反向拉走。这里把停距缩到水平距离的一半，
+        //   保证始终是朝钩点方向的小幅水平位移，不会倒退。
+        const float stop = (std::min)(Settings::pullStopBefore, len * 0.5f);
+        RE::NiPoint3 target{ anchor.x - ux * stop, anchor.y - uy * stop, pos.z };
         const float tx = target.x - pos.x, ty = target.y - pos.y;
         const float travel = std::sqrt(tx * tx + ty * ty);
         // 钩爪飞到锚点后再开始拉（近处墙 0.45 s，远处地面约 0.6 s），不早于 fPullStart；

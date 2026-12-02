@@ -440,7 +440,8 @@ namespace HookAim
         const auto pos = a_player->GetPosition();
         const float yaw = a_player->GetAngleZ();
         const auto ts = GetTarget(a_io.serial);
-        // 4.8.0 定稿：空中不做垂直轴移动，钩爪 / 钩索视觉也保持水平 —— 锚点与整条 path 的 Z 钳到出膛点高度。
+        // 4.8.1：空中不做垂直轴移动、钩爪 / 钩索视觉保持水平 —— 锚点与整条 path 的 Z 钳到出膛点高度。
+        //   命中判定仍走 3D（可扎到下方地面 / 斜坡），钳平只作用于视觉与拉拽用的水平分量。
         //   只在空中生效，地面 4.4.0 强制下落扎地行为不变。
         auto clampAir = [&]() {
             if (!ts.airborne) {
@@ -449,6 +450,12 @@ namespace HookAim
             a_io.anchor.z = a_origin.z;
             for (auto& smp : a_io.path) {
                 smp.p.z = a_origin.z;
+            }
+            // 飞行时间按钳平后的水平距离重算：3D 高差不再把 tEnd 拉长，钩爪沿水平线匀速飞出。
+            const float d = (a_io.anchor - a_io.origin).Length();
+            a_io.tEnd = std::clamp(d / Settings::speed, 0.02f, 1.2f);
+            if (!a_io.path.empty()) {
+                a_io.path.back().t = a_io.tEnd;
             }
         };
         RE::NiPoint3 aim;
@@ -470,9 +477,12 @@ namespace HookAim
             aim = { pos.x + c * Settings::aimRight + s * Settings::aimAhead,
                 pos.y - s * Settings::aimRight + c * Settings::aimAhead, pos.z + Settings::aimUp };
         }
-        // 4.8.0 定稿：空中瞄点钳到出膛高度。镜头射线本身从镜头出发（可仰可俯），
-        //   但钩爪从出膛点起必须水平飞出；钳 z 后第二次射线与整条轨迹都是水平线。
-        if (ts.airborne) {
+        // 4.8.0 曾把空中瞄点钳到出膛高度，让第二次射线跟着变成水平线。
+        //   实机问题（23:15–23:16 一轮）：视角朝下跳起时，水平射线从胸口高度射出、永远打不到脚下地面，
+        //   钩点水平距离只剩 7 / 31 / 59 / 161 / 234 / 395 / 660，全部「水平射线未命中」→ 不位移。
+        //   4.8.1 改为：命中判定保留镜头准心的 3D 方向，只有 clampAir() 把视觉 / 拉拽钳平。
+        //   bAirFlatAim=1 可回退到 4.8.0 的水平判定，便于 A/B 对比。
+        if (ts.airborne && Settings::airFlatAim) {
             aim.z = a_origin.z;
         }
         // 4.5.0 / 4.6.0：轻目标（或 bHeavySnap=1）钩点直接取目标身上，跳过 LOS 层场景射线
@@ -509,8 +519,9 @@ namespace HookAim
         int  layer = hookHit.layer;
         int  rays = cameraAim ? 2 : 1;
         bool dropped = false;
-        // 4.8.0：空中不做强制下落。下落段本来就是为「扎到地面」设计的，会破坏钩爪 / 钩索水平；
-        //   水平射线没碰到东西就按未命中处理，由 HookPull::Begin 的 !hit 早退不位移（人仍按跳跃惯性运动）。
+        // 4.8.1：空中不做强制下落（下落段本来就是为「扎到地面」设计的，会破坏钩爪 / 钩索水平）。
+        //   命中判定已在上面用 3D 射线完成；没碰到东西就按未命中处理，
+        //   由 HookPull::Begin 的 !hit 早退不位移（人仍按跳跃惯性运动）。
         if (hookHit.hit) {
             a_io.anchor = hookHit.point;
             a_io.hit = true;
@@ -540,10 +551,10 @@ namespace HookAim
             a_io.path.push_back({ 0.0f, a_origin });
             a_io.path.push_back({ a_io.tEnd, a_io.anchor });
         }
-        clampAir();   // 4.8.0：场景 / 停在空中（地面还有强制下落）各路径统一钳平锚点与整条 path 的 Z
+        clampAir();   // 4.8.1：场景 / 停在空中（地面还有强制下落）各路径统一钳平锚点与整条 path 的 Z
         if (Settings::airDiag && ts.airborne && Settings::hookLog) {
-            logger::info("[钩爪 #{}] 空中轨迹：Z 钳平到出膛高度 {:.0f}，水平射线{}",
-                a_io.serial, a_origin.z, a_io.hit ? "命中" : "未命中（不位移，保留跳跃惯性）");
+            logger::info("[钩爪 #{}] 空中轨迹：3D 判定{}，锚点 Z 钳平到出膛高度 {:.0f}（钩爪 / 钩索水平）",
+                a_io.serial, a_io.hit ? "命中" : "未命中（不位移，保留跳跃惯性）", a_origin.z);
         }
         if (Settings::hookLog) {
             const float hx = a_io.anchor.x - pos.x, hy = a_io.anchor.y - pos.y;
