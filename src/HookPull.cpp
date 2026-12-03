@@ -1,4 +1,5 @@
 #include "HookPull.h"
+#include "Carry.h"
 #include "Settings.h"
 
 #include <xmmintrin.h>
@@ -137,6 +138,7 @@ namespace HookPull
             g_state.lastLog = Clock::now();
         }
         g_active.store(true, std::memory_order_relaxed);
+        Carry::Cancel("钩爪拉拽接管");   // 4.9.1：拉拽期间水平速度只由 HookPull 写
         if (Settings::hookLog) {
             logger::info("[拉拽 #{}] 开始：钩点 ({:.0f}, {:.0f}, {:.0f})，{}；目标 ({:.0f}, {:.0f}, {:.0f})，水平行程 {:.0f}，"
                          "剪辑 {:.2f}~{:.2f} s，最大 {:.0f} 单位/s",
@@ -198,6 +200,7 @@ namespace HookPull
                 g_state.lastLog = now;
             }
             g_active.store(true, std::memory_order_relaxed);
+            Carry::Cancel("钩爪跳交接接管");   // 4.9.1
             if (Settings::hookLog) {
                 logger::info("[拉拽 #{}] 钩爪跳交接：{:.0f} → {:.0f} 单位/s（{:.3f} s），保持到 {:.2f} s", serial, from,
                     Settings::jumpForwardSpeed, Settings::jumpBlendTime, Settings::jumpHandoffTime);

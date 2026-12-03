@@ -79,7 +79,14 @@ namespace Settings
     // 动作时间轴（秒，自拉剪辑 0 s 起）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
     inline float pullLaunch = 0.20f, pullRelease = 1.18f, pullBack = 1.25f;
     inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解
-    inline float startFallback = 0.45f;        // 施放后这么久还没收到剪辑开始事件，就按此延迟对齐
+    // 4.9.1：0.45 → 0.8。12-04 实测「施放 → 剪辑开始」18 发 0.363~0.447 s，另 4 发真实事件在 0.47~0.58 s 才到，
+    //   却已按 0.45 s 兜底、真实事件被丢弃，此后出膛 / 拉拽 / 转向比动画早约 0.13 s。兜底后真实事件到达仍会重新对齐。
+    inline float startFallback = 0.8f;         // 施放后这么久还没收到剪辑开始事件，就按此延迟对齐
+    // 4.9.1：起手停止事件改由插件在 B08 施加后的主线程任务里同帧发出（原 NWSHookStart 逐个 SendAnimationEvent，
+    //   每次与帧同步约 44 ms、5 个中位 221 ms）。只在地面分支发，空中分支由 B57 NWSHookAirStart 负责。
+    inline std::vector<std::string> startStopEvents{ "TKDodgeStop", "attackStop", "IdleStop", "blockStop", "blockHitStop" };
+    inline RE::FormID airCastMarkID = 0xB55;   // 空中施放标记 MGEF（地面分支时驱散上一发残留）
+    inline RE::FormID cooldown1ID = 0xB58, cooldown2ID = 0xB59;   // 两发充能冷却（检测旧令牌绕过冷却）
     inline bool  hookLog = true;
     // 3.9.2 锁朝向（HookFacing.h）：施放时向 TDM 要偏航控制权，自拉剪辑开始后 lockUntil 秒释放
     inline bool  lockFacing = true;

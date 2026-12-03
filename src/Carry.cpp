@@ -199,6 +199,11 @@ namespace Carry
         }
     }
 
+    void Cancel(const char* a_why)
+    {
+        End(a_why);
+    }
+
     void OnGameLoaded()
     {
         g_state.active = false;

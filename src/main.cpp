@@ -1,4 +1,6 @@
 // 追踪者技艺（NightreignWylderSkills）SKSE 插件。
+// 4.9.1：起手流畅度——地面施放的 5 个起手停止事件由插件在 B08 施加后的主线程任务里同帧发出（原 Papyrus 逐个发约 221 ms），
+//        同时驱散上一发空中标记残留；剪辑开始兜底 0.45 → 0.8 s 且真实事件晚到可重新对齐；拉拽开始结束残留惯性；前置自检。
 // 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2（钩爪跳惯性 Carry、空中打桩爆炸冲量 Blast）并入，
 //        新增钩爪射击命中判定（HookAim）与钩索两端贴合（HookRope）。
 // 4.2.0：镜头准心锚点——HookAim::Trace 从镜头前方打射线取锚点，出膛帧用 TDM SetPlayerYaw 转向锚点；
@@ -21,7 +23,36 @@
 
 namespace
 {
-    constexpr auto kVersion = "4.9.0";   // 与 version.txt / xmake.lua 同步
+    constexpr auto kVersion = "4.9.1";   // 与 version.txt / xmake.lua 同步
+
+    // 4.9.1：前置框架自检。缺任何一个都会让钩爪 / 桩柱的某段链路静默失效，以前只能靠人工比对日志。
+    //   只记日志，不改变行为（TDM 另由 HookFacing / HookAim 取接口时记录）。
+    void CheckDependencies()
+    {
+        struct Dep
+        {
+            const char* dll;
+            const char* use;
+        };
+        static constexpr Dep kDeps[] = {
+            { "OpenAnimationReplacer.dll", "OAR：把冲刺重击换成自拉 / 空中 / 拉人 / 打桩动作" },
+            { "BFCO.dll", "BFCO：冲刺重击状态、连招派生窗口" },
+            { "PayloadInterpreter.dll", "Payload Interpreter：机械特效、派生窗口、扣点冷却注释" },
+            { "AnimationInjector.dll", "Animation Injector：钩爪跳" },
+            { "TrueDirectionalMovement.dll", "TDM：锁朝向、锁定目标" },
+            { "Precision.dll", "Precision：钩爪 / 打桩命中判定" },
+        };
+        int missing = 0;
+        for (const auto& d : kDeps) {
+            if (GetModuleHandleA(d.dll)) {
+                logger::info("[前置] {} 已加载（{}）", d.dll, d.use);
+            } else {
+                ++missing;
+                logger::warn("[前置] {} 未加载 —— {} 将不工作", d.dll, d.use);
+            }
+        }
+        logger::info("[前置] 自检完成：缺失 {} 个", missing);
+    }
 
     void SetupLog()
     {
@@ -44,6 +75,7 @@ namespace
             HookFacing::OnPostLoad();
             break;
         case SKSE::MessagingInterface::kDataLoaded:
+            CheckDependencies();
             if (Settings::enabled) {
                 Carry::OnDataLoaded();
             }

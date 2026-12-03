@@ -34,6 +34,7 @@ namespace HookAim
         float               tEnd = 0.0f;      // 钩住 / 停住的 τ
         float               launch = 0.2f, release = 1.18f, back = 1.25f;
         bool                fired = false;    // 4.6.0：出膛回调已触发（Tick 幂等）
+        bool                fallback = false; // 4.9.1：开始时间来自 fStartFallback 兜底（真实事件晚到时可重新对齐）
     };
 
     void OnDataLoaded();     // 查找标记，注册效果施加事件

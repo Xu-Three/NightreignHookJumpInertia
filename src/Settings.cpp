@@ -148,7 +148,15 @@ namespace Settings
             pullRelease = Float(S, "fPullRelease", pullRelease);
             pullBack = Float(S, "fPullBack", pullBack);
             pullStartEvent = Str(S, "sPullStartEvent", pullStartEvent);
-            startFallback = Float(S, "fStartFallback", startFallback);
+            startFallback = std::clamp(Float(S, "fStartFallback", startFallback), 0.3f, 1.4f);
+            // 4.9.1：起手停止事件（none = 不发）、空中标记与冷却 FormID
+            startStopEvents = List(S, "sStartStopEvents", startStopEvents);
+            if (startStopEvents.size() == 1 && (startStopEvents[0] == "none" || startStopEvents[0] == "None")) {
+                startStopEvents.clear();
+            }
+            airCastMarkID = Hex(S, "sAirCastMarkFormID", airCastMarkID);
+            cooldown1ID = Hex(S, "sCooldown1FormID", cooldown1ID);
+            cooldown2ID = Hex(S, "sCooldown2FormID", cooldown2ID);
             hookLog = Bool(S, "bLog", hookLog);
             lockFacing = Bool(S, "bLockFacing", lockFacing);
             lockUntil = Float(S, "fLockUntil", lockUntil);
@@ -175,6 +183,7 @@ namespace Settings
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
             logger::info("[钩爪] 空中施放诊断 {}，命中判定 {}", airDiag ? "开" : "关",
                 airFlatAim ? "强制水平（4.8.0 旧行为）" : "3D 可扎地面");
+            logger::info("[钩爪] 起手停止事件 {} 个（插件同帧发出），剪辑开始兜底 {:.2f} s", startStopEvents.size(), startFallback);
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);
             logger::info("[钩爪] 拉目标：重目标钩点 {}，平滑牵引 {:.2f} s（0 = 单次瞬移）",

@@ -1,4 +1,4 @@
-// HookAim.cpp：钩爪瞄准、目标解析、出膛回调与拉目标牵引（4.6.0 起 680+ 行）。
+// HookAim.cpp：钩爪瞄准、目标解析、出膛回调与拉目标牵引（4.6.0 起 680+ 行，4.9.1 约 900 行）。
 //   按仓库规范在此说明未拆分：这几部分共享同一套按施放序号缓存的状态
 //   （g_shot / g_targets / g_drag / g_published），跨 TU 拆分要额外做线程同步与接口，
 //   反而增加竞态风险；后续若继续膨胀，再按「牵引」单独拆出 HookDrag.*。
@@ -50,6 +50,10 @@ namespace HookAim
         RE::SpellItem*          g_breakAttackSpell = nullptr; // 4.7.0：000D71（Self，给玩家）
         RE::SpellItem*          g_blockBrokenSpell = nullptr; // 4.7.0：00B910（Touch，给目标）
         RE::SpellItem*          g_airCastSpell = nullptr;     // 4.8.0：本插件 B56 空中施放标记
+        RE::EffectSetting*      g_airCastMark = nullptr;      // 4.9.1：B55（地面分支驱散上一发残留）
+        RE::EffectSetting*      g_cooldown1 = nullptr;        // 4.9.1：B58 / B59 两发充能冷却
+        RE::EffectSetting*      g_cooldown2 = nullptr;
+        bool                    g_tokenWarned = false;        // 4.9.1：旧令牌绕过冷却只警告一次（主循环访问）
         std::map<std::uint32_t, TargetState> g_targets;  // 4.6.0：只保留最近 4 发
         Shot               g_published;                  // 4.6.0：Tick 算好的轨迹，HookPuppet 取用
         RE::NiPoint3       g_launchPoint{};              // 4.6.0：HookPuppet 收集到的真实出膛点
@@ -211,6 +215,39 @@ namespace HookAim
             return r;
         }
 
+        // 4.9.1：地面分支起手（主线程任务内，与 B08 施加同一帧左右）。
+        //   ① 驱散上一发空中施放残留的 B55（1 s）：否则「空中施放后 1 s 内地面施放」时 NWSHookStart 会误判为空中、
+        //      整段跳过 PlayIdle，只射出钩爪没有动作。本发是地面分支，B55 必然是上一发留下的。
+        //   ② 发起手停止事件（原 NWSHookStart 里 5 次 SendAnimationEvent，每次与帧同步约 44 ms）。
+        //   这两步都早于 B01 脚本 OnEffectStart（实测 B01 晚于 B08 施加 89~198 ms），脚本随后只做空中判断与 PlayIdle。
+        void GroundStart(RE::PlayerCharacter* a_player, std::uint32_t a_serial)
+        {
+            int dispelled = 0;
+            if (g_airCastMark) {
+                if (auto* mt = a_player->AsMagicTarget()) {
+                    std::vector<RE::ActiveEffect*> stale;
+                    if (auto* list = mt->GetActiveEffectList()) {
+                        for (auto* ae : *list) {
+                            if (ae && ae->GetBaseObject() == g_airCastMark) {
+                                stale.push_back(ae);
+                            }
+                        }
+                    }
+                    for (auto* ae : stale) {   // 先收集再驱散：驱散会改动效果列表
+                        ae->Dispel(true);
+                        ++dispelled;
+                    }
+                }
+            }
+            for (const auto& e : Settings::startStopEvents) {
+                a_player->NotifyAnimationGraph(RE::BSFixedString(e.c_str()));
+            }
+            if (Settings::hookLog) {
+                logger::info("[钩爪 #{}] 地面起手：停止事件 {} 个已同帧发出{}", a_serial, Settings::startStopEvents.size(),
+                    dispelled ? "，驱散上一发空中标记残留" : "");
+            }
+        }
+
         // 4.5.0 / 4.6.0：施放瞬间在主线程解析 TDM 锁定目标，按序号写入状态表；
         //   早于 OAR 选动作（剪辑开始约在施放后 0.4 s）。各过滤分支都留原因日志，便于区分「没锁定」和「被过滤」。
         void ResolveTarget(std::uint32_t a_serial)
@@ -230,6 +267,9 @@ namespace HookAim
                 logger::info("[钩爪 #{}] 空中诊断：施放瞬间物理离地 {}，空中标记 {}", a_serial,
                     st.airborne ? "是（统一自拉）" : "否（地面分支）",
                     g_airCastSpell ? "已施放" : "记录缺失");
+            }
+            if (!st.airborne && player && a_serial == CurrentSerial()) {
+                GroundStart(player, a_serial);
             }
             auto store = [&]() {
                 std::lock_guard l(g_lock);
@@ -394,6 +434,17 @@ namespace HookAim
                     if (Settings::hookLog) {
                         logger::info("[钩爪 #{}] 剪辑开始（施放后 {:.3f} s）", g_shot.serial, since);
                     }
+                } else if (g_shot.serial && g_shot.fallback && since < 1.5f) {
+                    // 4.9.1：兜底之后真实事件才到。出膛回调还没触发就按真实时刻重新对齐（出膛 / 转向 / 拉拽 / 木偶都随之后移）；
+                    //   已出膛则只记一行，不再挪时间轴（避免已发布的轨迹与拉拽时刻前后不一）。
+                    g_shot.fallback = false;
+                    if (!g_shot.fired) {
+                        g_shot.start = now;
+                    }
+                    if (Settings::hookLog) {
+                        logger::info("[钩爪 #{}] 剪辑开始晚于兜底（施放后 {:.3f} s）：{}", g_shot.serial, since,
+                            g_shot.fired ? "已出膛，时间轴不再调整" : "已按真实时刻重新对齐");
+                    }
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -412,6 +463,11 @@ namespace HookAim
         g_breakAttackSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::breakAttackSpell, "EldenSkyrim.esp") : nullptr;
         g_blockBrokenSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::blockBrokenSpell, "EldenSkyrim.esp") : nullptr;
         g_airCastSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::airCastSpell, Settings::plugin) : nullptr;
+        g_airCastMark = dh ? dh->LookupForm<RE::EffectSetting>(Settings::airCastMarkID, Settings::plugin) : nullptr;
+        g_cooldown1 = dh ? dh->LookupForm<RE::EffectSetting>(Settings::cooldown1ID, Settings::plugin) : nullptr;
+        g_cooldown2 = dh ? dh->LookupForm<RE::EffectSetting>(Settings::cooldown2ID, Settings::plugin) : nullptr;
+        logger::info("[钩爪] 空中标记效果 {}，冷却效果 {}/{}", g_airCastMark ? "OK" : "无",
+            g_cooldown1 ? "OK" : "无", g_cooldown2 ? "OK" : "无");
         logger::info("[钩爪] TDM {}，牵引硬直 {}，拉目标标记 {}，锁定自拉标记 {}，破防 {}/{}，空中标记 {}",
             g_tdm ? "OK" : "无", g_dragSpell ? "OK" : "无", g_markSpell ? "OK" : "无", g_lockMarkSpell ? "OK" : "无",
             g_breakAttackSpell ? "OK" : "无", g_blockBrokenSpell ? "OK" : "无", g_airCastSpell ? "OK" : "无");
@@ -675,6 +731,17 @@ namespace HookAim
         if (!player) {
             return;
         }
+        // 4.9.1：出膛时（施放后 ≥ 0.4 s）两条冷却都不在 = 本发没经过 NWSHookItem 的冷却门禁，
+        //   通常是旧存档里仍绑定环战技 CostBBSpell 的令牌（README 4.9.0「代价」）。只警告一次，不改行为。
+        if (!g_tokenWarned && g_cooldown1 && g_cooldown2) {
+            auto* mt = player->AsMagicTarget();
+            if (mt && !mt->HasMagicEffect(g_cooldown1) && !mt->HasMagicEffect(g_cooldown2)) {
+                g_tokenWarned = true;
+                logger::warn("[钩爪 #{}] 本发没有挂上冷却：收藏栏令牌可能仍是旧存档里绑定 CostBBSpell 的实例，"
+                             "请 player.removeitem / additem 重新获取钩爪射击令牌并重新加入收藏栏",
+                    s.serial);
+            }
+        }
         // 出膛点优先用 HookPuppet 收集到的真实 NWS_LaunchPt；没收集到时用相对角色的估计点
         RE::NiPoint3 origin;
         {
@@ -823,6 +890,7 @@ namespace HookAim
                 return false;
             }
             g_shot.started = true;
+            g_shot.fallback = true;
             g_shot.start = g_shot.cast + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(Settings::startFallback));
             if (Settings::hookLog) {
                 logger::warn("[钩爪 #{}] 没收到剪辑开始事件，按施放后 {:.2f} s 对齐", g_shot.serial, Settings::startFallback);
