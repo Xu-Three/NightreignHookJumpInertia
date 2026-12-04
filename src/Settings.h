@@ -77,7 +77,9 @@ namespace Settings
     // 4.8.1：0 = 空中命中判定走 3D（可扎到下方地面），1 = 回退 4.8.0 的强制水平判定
     inline bool  airFlatAim = false;
     // 动作时间轴（秒，自拉剪辑 0 s 起）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
-    inline float pullLaunch = 0.20f, pullRelease = 1.18f, pullBack = 1.25f;
+    // 4.10.0 热修十二：默认值与源码 / 部署两份 ini 的 fPullLaunch 一致（0.20 → 0.12）；
+    //   运行时 ini 已覆盖，DLL 不需重编译；改此处只保证无 ini / 新装时行为一致。
+    inline float pullLaunch = 0.12f, pullRelease = 1.18f, pullBack = 1.25f;
     inline std::string pullStartEvent = "NWS_HookPullStart";   // 自拉剪辑 0 s 注解
     // 4.9.1：0.45 → 0.8。12-04 实测「施放 → 剪辑开始」18 发 0.363~0.447 s，另 4 发真实事件在 0.47~0.58 s 才到，
     //   却已按 0.45 s 兜底、真实事件被丢弃，此后出膛 / 拉拽 / 转向比动画早约 0.13 s。兜底后真实事件到达仍会重新对齐。

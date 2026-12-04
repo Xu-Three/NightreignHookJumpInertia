@@ -274,8 +274,14 @@ namespace HookAim
             auto store = [&]() {
                 std::lock_guard l(g_lock);
                 g_targets[a_serial] = st;
+                // 4.10.0 热修二十四：只淘汰最旧发，绝不淘汰本发。读档后 serial 归零、map 残留高位 key 时，
+                //   erase(begin()) 会误删刚写入的本发状态（拉目标 / 锁定钩点 / 破防静默失效）。
                 while (g_targets.size() > 4) {
-                    g_targets.erase(g_targets.begin());
+                    auto it = g_targets.begin();
+                    if (it->first == a_serial && g_targets.size() > 1) {
+                        ++it;
+                    }
+                    g_targets.erase(it);
                 }
             };
             auto skip = [&](const char* a_why) {
@@ -484,8 +490,18 @@ namespace HookAim
     {
         {
             std::lock_guard l(g_lock);
+            // 4.10.0 热修二十四：读档后 serial 从 0 重新计数，目标状态与出膛轨迹等跨会话状态一并清空，
+            //   否则残留的高位 serial 会让 store() 淘汰掉本发状态，拉目标 / 锁定钩点 / 破防全部静默失效。
             g_shot = Shot{};
+            g_targets.clear();
+            g_published = Shot{};
+            g_launchValid = false;
+            g_launchSerial = 0;
+            g_launchPoint = {};
+            g_dragCancel = true;
         }
+        g_drag = DragState{};      // 只由主循环 Tick 访问：读档时正在进行的平滑牵引立即作废
+        g_break = BreakState{};    // 只由主循环 Tick 访问：待命中的破防立即作废
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             player->AddAnimationGraphEventSink(GraphSink::Get());
         }
