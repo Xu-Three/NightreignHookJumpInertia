@@ -3,6 +3,7 @@
 //   （g_shot / g_targets / g_drag / g_published），跨 TU 拆分要额外做线程同步与接口，
 //   反而增加竞态风险；后续若继续膨胀，再按「牵引」单独拆出 HookDrag.*。
 #include "HookAim.h"
+#include "HookAirProbe.h"
 #include "HookFacing.h"
 #include "HookPull.h"
 #include "Settings.h"
@@ -513,30 +514,24 @@ namespace HookAim
         const auto pos = a_player->GetPosition();
         const float yaw = a_player->GetAngleZ();
         const auto ts = GetTarget(a_io.serial);
-        // 4.8.1：空中不做垂直轴移动、钩爪 / 钩索视觉保持水平 —— 锚点与整条 path 的 Z 钳到出膛点高度。
-        //   命中判定仍走 3D（可扎到下方地面 / 斜坡），钳平只作用于视觉与拉拽用的水平分量。
-        //   只在空中生效，地面 4.4.0 强制下落扎地行为不变。
+        // 4.10.9 A+B：角色位移仍纯水平（只钳 anchor.z 供拉拽 / TDM 转向用），
+        //   钩爪 / 钩索视觉的 path 保留 3D 下坠；只在空中生效，地面 4.4.0 强制下落不变。
         auto clampAir = [&]() {
             if (!ts.airborne) {
                 return;
             }
             a_io.anchor.z = a_origin.z;
-            for (auto& smp : a_io.path) {
-                smp.p.z = a_origin.z;
+            if (a_io.path.empty()) {
+                const RE::NiPoint3 flat{ a_io.anchor.x - a_io.origin.x, a_io.anchor.y - a_io.origin.y, 0.0f };
+                a_io.tEnd = std::clamp(flat.Length() / Settings::speed, 0.02f, 1.2f);
+                return;
             }
-            // 飞行时间按钳平后的水平距离重算：3D 高差不再把 tEnd 拉长，钩爪沿水平线匀速飞出。
-            const float d = (a_io.anchor - a_io.origin).Length();
-            a_io.tEnd = std::clamp(d / Settings::speed, 0.02f, 1.2f);
-            // 4.10.8 D2：空中强制下落会生成多段样本，钳平 Z 后把折线压成两点直线，
-            //   否则只改末样本时间会让 path 时间戳倒退（PathAt 的 upper_bound 乱序、钩爪头瞬移）。
-            if (a_io.path.size() > 2) {
-                const RE::NiPoint3 end = a_io.path.back().p;
-                a_io.path.clear();
-                a_io.path.push_back({ 0.0f, a_origin });
-                a_io.path.push_back({ a_io.tEnd, end });
-            } else if (!a_io.path.empty()) {
-                a_io.path.back().t = a_io.tEnd;
+            a_io.path.front().p = a_origin;   // A3：首点对齐真实出膛点
+            for (std::size_t i = 1; i < a_io.path.size(); ++i) {
+                // B 硬约束：空中轨迹 Z 单调不增，杜绝「绳索反而更朝上」
+                a_io.path[i].p.z = (std::min)(a_io.path[i].p.z, a_io.path[i - 1].p.z);
             }
+            a_io.tEnd = a_io.path.back().t;   // 飞行时间用真实时间轴，避免 PathAt 时间戳倒退
         };
         RE::NiPoint3 aim;
         bool cameraAim = false;
@@ -575,7 +570,7 @@ namespace HookAim
             a_io.path.clear();
             a_io.anchor = RE::NiPoint3(tp.x, tp.y, tp.z + Settings::targetZOffset);
             a_io.hit = true;
-            clampAir();      // 先钳平再按水平距离算飞行时间，空中的高差不会把 tEnd 拉长
+            clampAir();      // 先取水平锚点；锁定目标钩点仍是水平视觉
             const float d = (a_io.anchor - a_origin).Length();
             a_io.tEnd = std::clamp(d / Settings::speed, 0.02f, 1.2f);
             a_io.path.push_back({ 0.0f, a_origin });
@@ -599,9 +594,35 @@ namespace HookAim
         int  layer = hookHit.layer;
         int  rays = cameraAim ? 2 : 1;
         bool dropped = false;
-        // 4.10.8 D2：空中恢复强制下落，但用空中专用起点 / 落差；视觉仍由 clampAir() 钳平（钩索水平），
-        //   定稿第 3 条「未命中不位移」不变 —— 只是让空中的「命中」更容易成立，位移仍由 HookPull 决定。
-        if (hookHit.hit) {
+        // 4.10.9 A1+A2：空中多点向下探测，钩住真实实体就给 3D 下坠轨迹；失败回落到 4.10.8 的链路。
+        //   定稿第 3 条「未命中不位移」不变 —— 钩点始终来自射线命中，位移仍由 HookPull 决定。
+        bool airProbed = false;
+        if (ts.airborne && Settings::airDownProbe) {
+            const RE::NiPoint3 cur{ hookHit.point.x - a_origin.x, hookHit.point.y - a_origin.y, 0.0f };
+            auto pr = HookAirProbe::Probe(a_player, a_origin, dir, hookHit.hit ? cur.Length() : 0.0f,
+                [a_player](RE::PlayerCharacter*, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to) -> HookAirProbe::DownHit {
+                    const auto h = Raycast(a_player, a_from, a_to);
+                    return { h.hit, h.point, h.layer };
+                });
+            rays += pr.rays;
+            if (pr.ok) {
+                a_io.origin = a_origin;
+                a_io.path = std::move(pr.path);
+                a_io.anchor = pr.anchor;
+                a_io.hit = true;
+                a_io.tEnd = pr.tEnd;
+                layer = pr.layer;
+                dropped = true;
+                airProbed = true;
+                if (Settings::airDiag && Settings::hookLog) {
+                    logger::info("[钩爪 #{}] 空中探测：可扎点 {:.0f}，落点高差 {:.0f}，射线 {} 次，3D 下坠轨迹",
+                        a_io.serial, pr.dist, -pr.fall, pr.rays);
+                }
+            }
+        }
+        if (airProbed) {
+            // 轨迹已由 HookAirProbe::Probe 填好
+        } else if (hookHit.hit) {
             a_io.anchor = hookHit.point;
             a_io.hit = true;
             const float dist = (a_io.anchor - a_origin).Length();
@@ -672,9 +693,9 @@ namespace HookAim
             a_io.path.push_back({ 0.0f, a_origin });
             a_io.path.push_back({ a_io.tEnd, a_io.anchor });
         }
-        clampAir();   // 4.8.1：场景 / 停在空中（地面还有强制下落）各路径统一钳平锚点与整条 path 的 Z
+        clampAir();   // 4.10.9：各路径统一取水平锚点，并约束空中 path 的 Z 单调不增（保留 3D 下坠）
         if (Settings::airDiag && ts.airborne && Settings::hookLog) {
-            logger::info("[钩爪 #{}] 空中轨迹：3D 判定{}，锚点 Z 钳平到出膛高度 {:.0f}（钩爪 / 钩索水平）",
+            logger::info("[钩爪 #{}] 空中轨迹：3D 判定{}，锚点 Z 取水平基准 {:.0f}（钩爪 / 钩索按 3D 轨迹）",
                 a_io.serial, a_io.hit ? "命中" : "未命中（不位移，保留跳跃惯性）", a_origin.z);
         }
         if (Settings::hookLog) {

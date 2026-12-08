@@ -76,13 +76,15 @@ namespace Settings
     inline bool  airDiag = true;                   // 空中诊断日志（离地状态 / 水平速度来源 / 落地时刻）
     // 4.8.1：0 = 空中命中判定走 3D（可扎到下方地面），1 = 回退 4.8.0 的强制水平判定
     inline bool  airFlatAim = false;
-    // 4.10.8 D2：空中专用强制下落（地面仍用 4.4.0 的 fRange / fDropMaxFall；钩索水平视觉与「未命中不位移」定稿不变）。
-    //   4.8.1 排除了空中 ForceDrop，平视跳起时第二次射线打不到实体 → !hit 早退 → 原地射出收回。
-    //   空中改从更近的水平距离下坠、允许更大落差，并用出膛点正下方射线测地面落差自适应放宽上限。
-    inline bool  airDownProbe = true;          // 出膛点正下方探测地面，自适应放宽空中下落上限
-    inline float airDropStart = 800.0f;        // 空中直线段长度（下坠起点水平距离，短于地面 fRange，控制绳长）
-    inline float airDropMaxFall = 1600.0f;     // 空中最大累计下落（地面仍用 fDropMaxFall=600）
-    inline float airDownProbeRange = 2600.0f;  // 正下方射线长度，也是自适应上限（6 阶梯理论最大 2646）
+    // 4.10.9 A+B：空中多点向下探测（4.10.8 D2 的单点 ForceDrop 保留为兜底）。
+    //   4.8.1 排除空中 ForceDrop → 平视跳起时 !hit 早退 → 原地射出收回；4.10.8 只在 800 一处下坠，
+    //   实机日志显示「脚下有地、前方是悬崖」仍 MISS，且近距命中把位移压到 163~517。
+    //   现沿水平方向多点向下射线，选最远的可扎实体落点，钩索按 3D 轨迹下坠；角色位移仍纯水平。
+    inline bool  airDownProbe = true;          // 空中多点向下探测（0 = 回落到 4.10.8 单点 ForceDrop）
+    inline float airDropStart = 1100.0f;       // 最大探测 / 下坠起点水平距离
+    inline int   airProbeSteps = 4;            // 向下探测点数（d = airDropStart * i / steps）
+    inline float airDropMaxFall = 1600.0f;     // 兜底 ForceDrop 的空中最大累计下落（地面仍用 fDropMaxFall=600）
+    inline float airDownProbeRange = 2600.0f;  // 向下射线长度，也是自适应上限（6 阶梯理论最大 2646）
     // 动作时间轴（秒，自拉剪辑 0 s 起）：出膛 / 松钩（开始拽回）/ 交给发射器收纳
     // 4.10.0 热修十二：默认值与源码 / 部署两份 ini 的 fPullLaunch 一致（0.20 → 0.12）；
     //   运行时 ini 已覆盖，DLL 不需重编译；改此处只保证无 ini / 新装时行为一致。

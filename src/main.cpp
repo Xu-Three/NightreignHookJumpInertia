@@ -23,7 +23,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "4.10.8";   // 与 version.txt / xmake.lua 同步
+    constexpr auto kVersion = "4.10.9";   // 与 version.txt / xmake.lua 同步
 
     // 4.9.1：前置框架自检。缺任何一个都会让钩爪 / 桩柱的某段链路静默失效，以前只能靠人工比对日志。
     //   只记日志，不改变行为（TDM 另由 HookFacing / HookAim 取接口时记录）。

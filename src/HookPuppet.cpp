@@ -42,6 +42,7 @@ namespace HookPuppet
             HookAim::Clock::time_point prevTime{};
             HookAim::Shot   traj;   // 3.9.1：出膛那一帧算的轨迹（起点 = 真实出膛点、方向 = 此刻朝向）
             float           launchYaw = 0.0f;
+            float           maxRopeL = 0.0f, maxSegScale = 1.0f;  // 4.10.9 ①：飞行段最大绳长与节距缩放（验收用）
         };
 
         struct Write
@@ -391,6 +392,14 @@ namespace HookPuppet
             const auto dirRope = Normalize(v);
             const auto ropeRot = RopeFrame(dirRope);
             const int used = L < 1.0f ? 0 : (std::min)(kSegments, static_cast<int>(std::ceil(L / kSegLen)));
+            // 4.10.9 ①：按实际节点间距拉伸每节，56 节在任意长度下首尾相接（不改 NIF、不加节点）。
+            //   pitch = 相邻节中心距；segScale = pitch / 32，短绳时 <1（轻微重叠，同原有行为）。
+            const float pitch = used > 1 ? (L - kSegLen) / static_cast<float>(used - 1) : L;
+            const float segScale = (std::max)(pitch / kSegLen, 0.01f);
+            if (t < s.release) {
+                g_track.maxRopeL = (std::max)(g_track.maxRopeL, L);
+                g_track.maxSegScale = (std::max)(g_track.maxSegScale, segScale);
+            }
             // 3.9.0：同一时刻可能挂着上一次施放的木偶实例（钩爪特效 3 s 才消失），只驱动最后挂上的那个，其余隐藏
             for (std::size_t k = 0; k + 1 < r.puppets.size(); ++k) {
                 Hide(r.puppets[k].head);
@@ -411,8 +420,8 @@ namespace HookPuppet
                         w.translate = S + dirRope * (L * 0.5f);
                         w.scale = L / kSegLen;
                     } else if (i < used) {
-                        w.translate = S + dirRope * (kSegLen * 0.5f + (L - kSegLen) * (used > 1 ? static_cast<float>(i) / (used - 1) : 0.5f));
-                        w.scale = 1.0f;
+                        w.translate = S + dirRope * (kSegLen * segScale * 0.5f + (L - kSegLen) * (used > 1 ? static_cast<float>(i) / (used - 1) : 0.5f));
+                        w.scale = segScale;
                     } else {
                         w.translate = S;
                         w.scale = kHidden;
@@ -422,9 +431,11 @@ namespace HookPuppet
             }
             if (Settings::hookLog && !g_track.logged && t >= s.release) {
                 g_track.logged = true;
-                logger::info("[钩爪 #{}] 松钩：出膛后角色转了 {:.1f}°，钩爪头离发射器口 {:.0f}，绳长 {:.0f}（{} 节），木偶实例 {} 个", s.serial,
-                    (player->GetAngleZ() - g_track.launchYaw) * 57.29578f, (hand - pos).Length(), L,
-                    used, r.puppets.size());
+                // 4.10.9 A3：真实发射器口与轨迹首点的 Z 差，量化「绳索发射位置浮空」
+                const float muzzleGap = tr.path.empty() ? 0.0f : S.z - tr.path.front().p.z;
+                logger::info("[钩爪 #{}] 松钩：出膛后角色转了 {:.1f}°，钩爪头离发射器口 {:.0f}，绳长 {:.0f}（{} 节），最大绳长 {:.0f}（节距 ×{:.2f}），发射器口高差 {:.0f}，木偶实例 {} 个",
+                    s.serial, (player->GetAngleZ() - g_track.launchYaw) * 57.29578f, (hand - pos).Length(), L,
+                    used, g_track.maxRopeL, g_track.maxSegScale, muzzleGap, r.puppets.size());
             }
         }
 
