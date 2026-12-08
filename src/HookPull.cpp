@@ -1,3 +1,6 @@
+// HookPull.cpp：钩爪自拉水平速度驱动（4.0.0）、钩爪跳交接（4.1.0）、空中 / 地面物理钩子（4.8.0）、
+//   落地滑行（4.11.0）。按仓库规范说明未拆分：这些状态共用 g_state / g_lock / g_active，
+//   跨 TU 拆分要给物理钩子里的每帧读写增加同步与接口，反而提高竞态风险；后续膨胀再拆 HookSlide.*。
 #include "HookPull.h"
 #include "Carry.h"
 #include "Settings.h"
@@ -35,6 +38,13 @@ namespace HookPull
             float                          jumpBlend = 0.283f;
             float                          jumpUntil = 0.45f;
             float                          jumpDirX = 0.0f, jumpDirY = 1.0f;
+            // 4.11.0 落地滑行：空中钩爪位移途中落地后，把拉拽最后一帧的水平速度接成衰减冲量，
+            //   覆盖「拉拽结束 → 空中动作收招」的空档（动作根位移全 0，否则原地卡住）。
+            bool                           slide = false;
+            bool                           wasAir = false, landed = false;
+            Clock::time_point              slideStart{};
+            float                          slideVX = 0.0f, slideVY = 0.0f;  // Havok 单位/s
+            float                          slideFrom = 0.0f;                // 单位/s，日志用
         };
 
         State              g_state;
@@ -66,6 +76,21 @@ namespace HookPull
             }
             const auto serial = g_state.serial;
             const auto elapsed = Seconds(g_state.start);
+            // 4.11.0：只接管「空中施放 + 位移途中落地」这一发，方向 / 大小都用拉拽最后一帧的速度，
+            //   因此和钩爪位移无缝衔接；地面施放、空中未落地、钩爪跳交接不触发。
+            const float last = std::sqrt(g_state.slideVX * g_state.slideVX + g_state.slideVY * g_state.slideVY) * kUnitsPerHavok;
+            if (Settings::landSlide && g_state.wasAir && g_state.landed && !g_state.slide && !g_state.jump &&
+                last >= Settings::landSlideMinSpeed) {
+                g_state.slide = true;
+                g_state.slideStart = Clock::now();
+                g_state.slideFrom = last;
+                g_state.lastLog = g_state.slideStart;
+                if (Settings::hookLog) {
+                    logger::info("[拉拽 #{}] 落地滑行：从 {:.0f} 单位/s 线性衰减（{:.2f} s），衔接 {}",
+                        serial, last, Settings::landSlideTime, a_why);
+                }
+                return;   // 保持 g_active=true，由 Apply 的 slide 分支继续写水平速度
+            }
             g_state.active = false;
             g_active.store(false, std::memory_order_relaxed);
             if (Settings::hookLog) {
@@ -128,6 +153,7 @@ namespace HookPull
             g_state = State{};
             g_state.active = true;
             g_state.serial = a_shot.serial;
+            g_state.wasAir = IsInAir();   // 4.11.0：落地滑行只接管本发为空中施放的情形
             g_state.start = a_shot.start;
             g_state.target = target;
             g_state.controller = cc;
@@ -161,6 +187,13 @@ namespace HookPull
             return g_state.active && g_state.jump;
         }
 
+        // 4.11.0：滑行期间忽略动作自身的 attackStop，避免刚接管就被收招事件清掉
+        bool Sliding()
+        {
+            std::lock_guard l(g_lock);
+            return g_state.active && g_state.slide;
+        }
+
         // 4.1.0：NWS_HookJumpGo 时进入钩爪跳水平交接。即使自拉已提前到达目标（active=false），
         // 也从当前控制器水平速度开始过渡，保证钩爪跳始终有前冲。
         bool BeginJump()
@@ -189,6 +222,7 @@ namespace HookPull
                 }
                 g_state.controller = cc;
                 g_state.active = true;
+                g_state.slide = false;   // 4.11.0：钩爪跳交接优先于落地滑行
                 g_state.jump = true;
                 g_state.jumpStart = now;
                 g_state.jumpFrom = from;
@@ -224,6 +258,9 @@ namespace HookPull
         Clock::time_point jumpStart{};
         float jumpFrom = 0.0f, jumpSpeed = 0.0f, jumpBlend = 0.0f, jumpUntil = 0.0f;
         float jumpDirX = 0.0f, jumpDirY = 0.0f;
+        bool slide = false;
+        Clock::time_point slideStart{};
+        float slideVX = 0.0f, slideVY = 0.0f, slideFrom = 0.0f;
         {
             std::lock_guard l(g_lock);
             if (!g_state.active || g_state.controller != a_cc) {
@@ -245,6 +282,11 @@ namespace HookPull
             jumpUntil = g_state.jumpUntil;
             jumpDirX = g_state.jumpDirX;
             jumpDirY = g_state.jumpDirY;
+            slide = g_state.slide;
+            slideStart = g_state.slideStart;
+            slideVX = g_state.slideVX;
+            slideVY = g_state.slideVY;
+            slideFrom = g_state.slideFrom;
         }
 
         const auto now = Clock::now();
@@ -269,6 +311,29 @@ namespace HookPull
                 }
                 logger::info("[拉拽 #{}] 钩爪跳交接 {:.2f} s：水平 {:.0f} 单位/s（引擎竖直 {:.0f}）", serial, jt, speed,
                     q[2] * kUnitsPerHavok);
+            }
+            return;
+        }
+
+        // 4.11.0 落地滑行：从拉拽最后一帧速度线性衰减到 0，只写水平速度（竖直仍交给引擎）。
+        if (slide) {
+            const float st = std::chrono::duration<float>(now - slideStart).count();
+            if (st >= Settings::landSlideTime) {
+                End("落地滑行结束");
+                return;
+            }
+            const float k = 1.0f - st / (std::max)(Settings::landSlideTime, 0.01f);
+            q[0] = slideVX * k;
+            q[1] = slideVY * k;
+            if (Settings::hookLog && std::chrono::duration<float>(now - lastLog).count() >= 0.2f) {
+                {
+                    std::lock_guard l(g_lock);
+                    if (g_state.active && g_state.serial == serial) {
+                        g_state.lastLog = now;
+                    }
+                }
+                logger::info("[拉拽 #{}] 落地滑行 {:.2f} s：水平 {:.0f} 单位/s（引擎竖直 {:.0f}）", serial, st,
+                    slideFrom * k, q[2] * kUnitsPerHavok);
             }
             return;
         }
@@ -308,6 +373,14 @@ namespace HookPull
         const float ux = dx / dist, uy = dy / dist;
         q[0] = ux * speed / kUnitsPerHavok;
         q[1] = uy * speed / kUnitsPerHavok;
+        // 4.11.0：缓存本次拉拽写入的水平速度，落地滑行从这里接管（方向与大小都无缝衔接）
+        {
+            std::lock_guard l(g_lock);
+            if (g_state.active && g_state.serial == serial && !g_state.slide) {
+                g_state.slideVX = q[0];
+                g_state.slideVY = q[1];
+            }
+        }
 
         if (Settings::hookLog && std::chrono::duration<float>(now - lastLog).count() >= 0.25f) {
             std::lock_guard l(g_lock);
@@ -359,6 +432,10 @@ namespace HookPull
                 }
                 // 钩爪跳剪辑自身在 0.10 s 会发 attackStop；交接期间忽略它，由 fJumpHandoffTime 结束
                 if (Jumping() && tag == "attackStop"sv) {
+                    return RE::BSEventNotifyControl::kContinue;
+                }
+                // 4.11.0：滑行期间同样忽略动作自身的 attackStop，由 fLandSlideTime 自然结束
+                if (Sliding() && tag == "attackStop"sv) {
                     return RE::BSEventNotifyControl::kContinue;
                 }
                 for (const auto& e : Settings::pullEndEvents) {
@@ -431,9 +508,18 @@ namespace HookPull
         {
             g_origGround(a_this, a_cc);
             auto* player = RE::PlayerCharacter::GetSingleton();
-            if (player && player->GetCharController() == a_cc &&
-                g_airborne.exchange(false, std::memory_order_relaxed) && Settings::airDiag && Settings::hookLog) {
-                logger::info("[空中] 落地：回到地面状态（离地标志清除）");
+            bool landed = false;
+            if (player && player->GetCharController() == a_cc) {
+                landed = g_airborne.exchange(false, std::memory_order_relaxed);
+                if (landed && Settings::airDiag && Settings::hookLog) {
+                    logger::info("[空中] 落地：回到地面状态（离地标志清除）");
+                }
+            }
+            if (landed) {
+                std::lock_guard l(g_lock);
+                if (g_state.active && !g_state.jump) {
+                    g_state.landed = true;   // 4.11.0：本发拉拽途中落地，结束时接成衰减滑行
+                }
             }
             if (!g_active.load(std::memory_order_relaxed)) {
                 return;
