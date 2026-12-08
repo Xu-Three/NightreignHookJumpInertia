@@ -12,7 +12,9 @@ namespace HookPull
 {
     void Install();       // 挂接 bhkCharProxyController / bhkCharRigidBodyController 的 SetLinearVelocityImpl（槽 0x07）
     void OnGameLoaded();  // 读档重置，挂动画事件（钩爪跳 / 派生攻击 / 受击时立即结束拉拽）
-    void Begin(RE::PlayerCharacter* a_player, const HookAim::Shot& a_shot);   // HookPuppet 在出膛帧算完轨迹后调用
+    void OnCast();        // 4.11.1：新一发施放时清「自本发施放以来落地过」标志
+    // a_castAirborne = ResolveTarget 在施放瞬间算的 st.airborne（不在出膛帧才采物理状态）
+    void Begin(RE::PlayerCharacter* a_player, const HookAim::Shot& a_shot, bool a_castAirborne);
     void End(const char* a_why);
     void Apply(RE::bhkCharacterController* a_cc, RE::hkVector4& a_io);        // 物理步：active 时改写水平速度
     bool IsInAir();       // 4.8.0：由空中 / 起跳状态物理模拟钩子维护，替代会闪烁的 bInJumpState

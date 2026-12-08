@@ -43,8 +43,9 @@ namespace HookPull
             bool                           slide = false;
             bool                           wasAir = false, landed = false;
             Clock::time_point              slideStart{};
-            float                          slideVX = 0.0f, slideVY = 0.0f;  // Havok 单位/s
+            float                          slideVX = 0.0f, slideVY = 0.0f;  // Havok 单位/s（4.11.1：最近 0.2 s 峰值）
             float                          slideFrom = 0.0f;                // 单位/s，日志用
+            Clock::time_point              slidePeakAt{};                    // 峰值采样时刻
         };
 
         State              g_state;
@@ -55,6 +56,8 @@ namespace HookPull
         //   这个标志每个物理步都由实际状态更新，供 HookAim 判定空中施放。
         std::atomic<bool>  g_airborne{ false };
         std::atomic<bool>  g_airDiagLogged{ false };   // 每次拉拽只打一条空中速度来源日志
+        // 4.11.1：自本发施放以来是否落地过（不要求拉拽已 active，覆盖「落地早于出膛 / Begin」）
+        std::atomic<bool>  g_castLanded{ false };
 
         using SetLinearVelocityFn = void (*)(RE::bhkCharacterController*, const RE::hkVector4&);
         using SimulateFn = void (*)(RE::bhkCharacterState*, RE::bhkCharacterController*);
@@ -99,7 +102,7 @@ namespace HookPull
         }
     }
 
-    void Begin(RE::PlayerCharacter* a_player, const HookAim::Shot& a_shot)
+    void Begin(RE::PlayerCharacter* a_player, const HookAim::Shot& a_shot, bool a_castAirborne)
     {
         if (!Settings::pullEnabled || !a_player || !a_shot.serial) {
             return;
@@ -153,7 +156,10 @@ namespace HookPull
             g_state = State{};
             g_state.active = true;
             g_state.serial = a_shot.serial;
-            g_state.wasAir = IsInAir();   // 4.11.0：落地滑行只接管本发为空中施放的情形
+            // 4.11.1：施放瞬间（ResolveTarget）的 airborne，不在出膛帧才采 IsInAir()；
+            //   landed 同时读「自本发施放以来落地过」全局标志，覆盖落地早于 Begin 的情形。
+            g_state.wasAir = a_castAirborne;
+            g_state.landed = g_castLanded.load(std::memory_order_relaxed);
             g_state.start = a_shot.start;
             g_state.target = target;
             g_state.controller = cc;
@@ -373,12 +379,18 @@ namespace HookPull
         const float ux = dx / dist, uy = dy / dist;
         q[0] = ux * speed / kUnitsPerHavok;
         q[1] = uy * speed / kUnitsPerHavok;
-        // 4.11.0：缓存本次拉拽写入的水平速度，落地滑行从这里接管（方向与大小都无缝衔接）
+        // 4.11.1：缓存最近 0.2 s 内的峰值水平速度，避免接近目标时临门减速让滑行「滑不动」
         {
             std::lock_guard l(g_lock);
             if (g_state.active && g_state.serial == serial && !g_state.slide) {
-                g_state.slideVX = q[0];
-                g_state.slideVY = q[1];
+                const float vx = q[0], vy = q[1];
+                const float sp2 = vx * vx + vy * vy;
+                const float pk2 = g_state.slideVX * g_state.slideVX + g_state.slideVY * g_state.slideVY;
+                if (sp2 >= pk2 || std::chrono::duration<float>(now - g_state.slidePeakAt).count() >= 0.2f) {
+                    g_state.slideVX = vx;
+                    g_state.slideVY = vy;
+                    g_state.slidePeakAt = now;
+                }
             }
         }
 
@@ -516,9 +528,11 @@ namespace HookPull
                 }
             }
             if (landed) {
+                // 4.11.1：不要求 g_state.active —— 落地早于出膛 / Begin 时也要记下
+                g_castLanded.store(true, std::memory_order_relaxed);
                 std::lock_guard l(g_lock);
                 if (g_state.active && !g_state.jump) {
-                    g_state.landed = true;   // 4.11.0：本发拉拽途中落地，结束时接成衰减滑行
+                    g_state.landed = true;   // 拉拽活跃期间落地（4.11.0 原有路径）
                 }
             }
             if (!g_active.load(std::memory_order_relaxed)) {
@@ -561,9 +575,15 @@ namespace HookPull
         return g_airborne.load(std::memory_order_relaxed);
     }
 
+    void OnCast()
+    {
+        g_castLanded.store(false, std::memory_order_relaxed);
+    }
+
     void OnGameLoaded()
     {
         End("读档");
+        g_castLanded.store(false, std::memory_order_relaxed);
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             player->AddAnimationGraphEventSink(GraphSink::Get());
         }

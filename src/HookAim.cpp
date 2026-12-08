@@ -381,6 +381,7 @@ namespace HookAim
             g_launchValid = false;
             g_published = Shot{};
             g_dragCancel = true;
+            HookPull::OnCast();   // 4.11.1：清「自本发施放以来落地过」标志（早于任何落地 / Begin）
         }
 
         class ApplySink : public RE::BSTEventSink<RE::TESMagicEffectApplyEvent>
@@ -860,7 +861,7 @@ namespace HookAim
             if (Settings::airDiag && ts.airborne && Settings::hookLog) {
                 logger::info("[钩爪 #{}] 空中自拉交给 HookPull 水平驱动（未命中则不位移）", s.serial);
             }
-            HookPull::Begin(player, traj);
+            HookPull::Begin(player, traj, ts.airborne);   // 4.11.1：施放瞬间的 airborne，不是出膛帧的物理状态
         }
         // 4.7.0：钩爪到达锚点（launch + tEnd）时施放破防，无伤害；失衡由动作里的标记版注释承担
         if (Settings::breakOnHit && ts.resolved && ts.target && !ts.cancelled) {

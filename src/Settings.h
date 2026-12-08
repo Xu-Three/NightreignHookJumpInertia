@@ -128,7 +128,7 @@ namespace Settings
     //   只写水平速度、竖直仍交给引擎；覆盖「拉拽结束 → 空中动作收招（根位移全 0）」的空档。
     inline bool  landSlide = true;
     inline float landSlideTime = 0.50f;      // 线性衰减到 0 的用时（秒）
-    inline float landSlideMinSpeed = 300.0f; // 落地时拉拽速度低于此值不接管（单位/s）
+    inline float landSlideMinSpeed = 200.0f; // 落地时拉拽速度低于此值不接管（单位/s；4.11.1 从 300 下调）
 
     void Load();
 }
