@@ -177,15 +177,16 @@ namespace HookAim
         // 4.4.0：轻量强制下落，恢复 3.9.x「钩爪必须扎到实体」的行为。
         //   3.9.x 用 240 Hz 逐段射线（最多 360 次 PickObject，是 3.8.0 热键卡顿来源）；
         //   这里只在直线段末端后用 iDropSteps 个较长步长探测，总射线数不超过 1 + iDropSteps。
+        // 4.10.8 D2：起点距离 / 下落上限改为参数，地面调用仍传 fRange / fDropMaxFall（零回归）。
         DropResult ForceDrop(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_origin,
-            const RE::NiPoint3& a_dir, float a_tStraight)
+            const RE::NiPoint3& a_dir, float a_tStraight, float a_startDist, float a_maxFall)
         {
             DropResult r;
             const float dt = (std::max)(Settings::dropStepTime, 0.02f);
             const int   steps = std::clamp(Settings::dropSteps, 1, 8);
             const auto  vh0 = RE::NiPoint3(a_dir.x, a_dir.y, 0.0f) * (Settings::speed * Settings::dropKeep);
             const float vz0 = a_dir.z * Settings::speed * Settings::dropKeep;
-            RE::NiPoint3 p = a_origin + a_dir * Settings::range;
+            RE::NiPoint3 p = a_origin + a_dir * a_startDist;
             float t = a_tStraight, dropT = 0.0f, fall = 0.0f;
             for (int i = 0; i < steps; ++i) {
                 dropT += dt;
@@ -207,7 +208,7 @@ namespace HookAim
                 t += dt;
                 p = np;
                 r.samples.push_back({ t, p });
-                if (-fall > Settings::dropMaxFall || dropT > Settings::maxDropTime) {
+                if (-fall > a_maxFall || dropT > Settings::maxDropTime) {
                     break;
                 }
             }
@@ -526,7 +527,14 @@ namespace HookAim
             // 飞行时间按钳平后的水平距离重算：3D 高差不再把 tEnd 拉长，钩爪沿水平线匀速飞出。
             const float d = (a_io.anchor - a_io.origin).Length();
             a_io.tEnd = std::clamp(d / Settings::speed, 0.02f, 1.2f);
-            if (!a_io.path.empty()) {
+            // 4.10.8 D2：空中强制下落会生成多段样本，钳平 Z 后把折线压成两点直线，
+            //   否则只改末样本时间会让 path 时间戳倒退（PathAt 的 upper_bound 乱序、钩爪头瞬移）。
+            if (a_io.path.size() > 2) {
+                const RE::NiPoint3 end = a_io.path.back().p;
+                a_io.path.clear();
+                a_io.path.push_back({ 0.0f, a_origin });
+                a_io.path.push_back({ a_io.tEnd, end });
+            } else if (!a_io.path.empty()) {
                 a_io.path.back().t = a_io.tEnd;
             }
         };
@@ -591,9 +599,8 @@ namespace HookAim
         int  layer = hookHit.layer;
         int  rays = cameraAim ? 2 : 1;
         bool dropped = false;
-        // 4.8.1：空中不做强制下落（下落段本来就是为「扎到地面」设计的，会破坏钩爪 / 钩索水平）。
-        //   命中判定已在上面用 3D 射线完成；没碰到东西就按未命中处理，
-        //   由 HookPull::Begin 的 !hit 早退不位移（人仍按跳跃惯性运动）。
+        // 4.10.8 D2：空中恢复强制下落，但用空中专用起点 / 落差；视觉仍由 clampAir() 钳平（钩索水平），
+        //   定稿第 3 条「未命中不位移」不变 —— 只是让空中的「命中」更容易成立，位移仍由 HookPull 决定。
         if (hookHit.hit) {
             a_io.anchor = hookHit.point;
             a_io.hit = true;
@@ -604,7 +611,7 @@ namespace HookAim
         } else if (Settings::forceDrop && !ts.airborne) {
             dropped = true;
             const float tStraight = Settings::range / Settings::speed;
-            const auto drop = ForceDrop(a_player, a_origin, dir, tStraight);
+            const auto drop = ForceDrop(a_player, a_origin, dir, tStraight, Settings::range, Settings::dropMaxFall);
             rays += drop.rays;
             layer = drop.layer;
             a_io.path.push_back({ 0.0f, a_origin });
@@ -615,6 +622,48 @@ namespace HookAim
             a_io.anchor = drop.point;
             a_io.hit = drop.hit;
             a_io.tEnd = a_io.path.back().t;
+        } else if (Settings::forceDrop && ts.airborne) {
+            // 4.10.8 D2：平视跳起时 3D 判定射线打不到实体，空中从更近的水平距离开始下坠找实体；
+            //   下坠上限可用出膛点正下方的地面落差自适应放宽。抬头时只压平下坠起点方向，3D 判定 aim 不变。
+            dropped = true;
+            RE::NiPoint3 airDir = dir;
+            if (airDir.z > 0.0f) {
+                airDir.z = 0.0f;
+                airDir = Normalize(airDir);
+            }
+            const float airStart = (std::min)(Settings::airDropStart, Settings::range);
+            float airMaxFall = Settings::airDropMaxFall;
+            if (Settings::airDownProbe) {
+                ++rays;
+                const auto down = Raycast(a_player, a_origin,
+                    a_origin - RE::NiPoint3(0.0f, 0.0f, Settings::airDownProbeRange));
+                if (down.hit) {
+                    airMaxFall = (std::min)(Settings::airDownProbeRange,
+                        (std::max)(airMaxFall, a_origin.z - down.point.z + 200.0f));
+                }
+                if (Settings::airDiag && Settings::hookLog) {
+                    logger::info("[钩爪 #{}] 空中下坠：正下方 {}，落差 {:.0f}，上限 {:.0f}",
+                        a_io.serial, down.hit ? "有地面" : "无地面",
+                        down.hit ? a_origin.z - down.point.z : 0.0f, airMaxFall);
+                }
+            }
+            const float tAir = airStart / Settings::speed;
+            const auto drop = ForceDrop(a_player, a_origin, airDir, tAir, airStart, airMaxFall);
+            rays += drop.rays;
+            layer = drop.layer;
+            a_io.path.push_back({ 0.0f, a_origin });
+            a_io.path.push_back({ tAir, a_origin + airDir * airStart });
+            for (const auto& smp : drop.samples) {
+                a_io.path.push_back(smp);
+            }
+            a_io.anchor = drop.point;
+            a_io.hit = drop.hit;
+            a_io.tEnd = a_io.path.back().t;
+            if (Settings::airDiag && Settings::hookLog) {
+                logger::info("[钩爪 #{}] 空中下坠：起点 {:.0f}，阶梯 {} 次，落点高差 {:.0f}，{}",
+                    a_io.serial, airStart, drop.rays, a_io.anchor.z - a_origin.z,
+                    drop.hit ? "钩住" : "未命中（不位移）");
+            }
         } else {
             a_io.anchor = aim;
             a_io.hit = false;

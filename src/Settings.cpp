@@ -181,8 +181,15 @@ namespace Settings
             // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
             airDiag = Bool(S, "bAirDiag", airDiag);
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
+            // 4.10.8 D2：空中专用强制下落参数（地面参数不变）
+            airDownProbe = Bool(S, "bAirDownProbe", airDownProbe);
+            airDropStart = std::clamp(Float(S, "fAirDropStart", airDropStart), 200.0f, range);
+            airDropMaxFall = (std::max)(Float(S, "fAirDropMaxFall", airDropMaxFall), dropMaxFall);
+            airDownProbeRange = std::clamp(Float(S, "fAirDownProbeRange", airDownProbeRange), 500.0f, 4000.0f);
             logger::info("[钩爪] 空中施放诊断 {}，命中判定 {}", airDiag ? "开" : "关",
                 airFlatAim ? "强制水平（4.8.0 旧行为）" : "3D 可扎地面");
+            logger::info("[钩爪] 空中下坠（D2）：起点 {:.0f}，上限 {:.0f}，正下方探测 {}（最长 {:.0f}）",
+                airDropStart, airDropMaxFall, airDownProbe ? "开" : "关", airDownProbeRange);
             logger::info("[钩爪] 起手停止事件 {} 个（插件同帧发出），剪辑开始兜底 {:.2f} s", startStopEvents.size(), startFallback);
             logger::info("[钩爪] 木偶 {}，速度 {:.0f}，直线 {:.0f}，下落重力 {:.0f}，钩点 前 {:.0f}", hookPuppet, speed, range, dropGravity,
                 aimAhead);
