@@ -128,7 +128,11 @@ namespace Settings
     //   只写水平速度、竖直仍交给引擎；覆盖「拉拽结束 → 空中动作收招（根位移全 0）」的空档。
     inline bool  landSlide = true;
     inline float landSlideTime = 0.50f;      // 线性衰减到 0 的用时（秒）
-    inline float landSlideMinSpeed = 200.0f; // 落地时拉拽速度低于此值不接管（单位/s；4.11.1 从 300 下调）
+    inline float landSlideMinSpeed = 50.0f;  // 落地时拉拽速度低于此值不接管（单位/s；4.11.2 从 200 下调到钳制下限）
+    // 4.11.2：极短行程（朝下扎地）补足最小启动速度，避免收招段完全没有速度可衔接
+    inline bool  landSlideFloor = true;
+    inline float landSlideFloorSpeed = 250.0f;   // 补足的启动速度（单位/s）
+    inline float landSlideFloorTravel = 100.0f;  // 行程小于此值才允许补足（单位）
 
     void Load();
 }

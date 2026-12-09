@@ -15,6 +15,9 @@ namespace HookPull
 
         // 游戏单位 / Havok 米（同 Carry / Blast 的 69.99125）
         constexpr float kUnitsPerHavok = 69.99125f;
+        // 4.11.2：滑行时长随初速缩放（T = fLandSlideTime × clamp(v0/600, 0.25, 1)）
+        constexpr float kSlideScaleRef = 600.0f;
+        constexpr float kSlideMinScale = 0.25f;
         // SetLinearVelocityImpl 的 vtable 槽（CommonLib 头文件注释与实际一致）
         constexpr std::size_t kSetLinearVelocitySlot = 0x07;
 
@@ -46,6 +49,8 @@ namespace HookPull
             float                          slideVX = 0.0f, slideVY = 0.0f;  // Havok 单位/s（4.11.1：最近 0.2 s 峰值）
             float                          slideFrom = 0.0f;                // 单位/s，日志用
             Clock::time_point              slidePeakAt{};                    // 峰值采样时刻
+            float                          slideTime = 0.50f;               // 4.11.2：本发滑行时长（随初速缩放）
+            float                          travel = 0.0f;                   // 4.11.2：本发水平行程，补足冲量的判据
         };
 
         State              g_state;
@@ -79,18 +84,51 @@ namespace HookPull
             }
             const auto serial = g_state.serial;
             const auto elapsed = Seconds(g_state.start);
-            // 4.11.0：只接管「空中施放 + 位移途中落地」这一发，方向 / 大小都用拉拽最后一帧的速度，
-            //   因此和钩爪位移无缝衔接；地面施放、空中未落地、钩爪跳交接不触发。
+            // 4.11.0/4.11.1：只接管「空中施放 + 落地过」这一发；4.11.2 加时长缩放与极短行程补足。
             const float last = std::sqrt(g_state.slideVX * g_state.slideVX + g_state.slideVY * g_state.slideVY) * kUnitsPerHavok;
-            if (Settings::landSlide && g_state.wasAir && g_state.landed && !g_state.slide && !g_state.jump &&
-                last >= Settings::landSlideMinSpeed) {
+            const bool  okCast = Settings::landSlide && g_state.wasAir && g_state.landed && !g_state.slide && !g_state.jump;
+            float vx = g_state.slideVX, vy = g_state.slideVY;   // Havok 单位/s
+            float v0 = last;                                     // 单位/s
+            bool  floored = false;
+            // 4.11.2：朝下扎地 / 极短行程时几乎没有速度可衔接，补一个最小启动速度；
+            //   方向优先取拉拽末速度，零矢量时用拉拽目标方向、再兜底玩家朝向；只写水平速度。
+            if (okCast && Settings::landSlideFloor && v0 < Settings::landSlideFloorSpeed &&
+                g_state.travel < Settings::landSlideFloorTravel) {
+                RE::NiPoint3 dir{ vx, vy, 0.0f };
+                const float n = dir.Length();
+                if (n > 1e-6f) {
+                    dir = dir / n;
+                } else {
+                    auto* player = RE::PlayerCharacter::GetSingleton();
+                    const auto pos = player ? player->GetPosition() : RE::NiPoint3{};
+                    RE::NiPoint3 d{ g_state.target.x - pos.x, g_state.target.y - pos.y, 0.0f };
+                    const float dn = d.Length();
+                    if (dn > 1e-6f) {
+                        dir = d / dn;
+                    } else if (player) {
+                        const float yaw = player->GetAngleZ();
+                        dir = { std::sin(yaw), std::cos(yaw), 0.0f };
+                    } else {
+                        dir = { 0.0f, 1.0f, 0.0f };
+                    }
+                }
+                vx = dir.x * Settings::landSlideFloorSpeed / kUnitsPerHavok;
+                vy = dir.y * Settings::landSlideFloorSpeed / kUnitsPerHavok;
+                v0 = Settings::landSlideFloorSpeed;
+                floored = true;
+            }
+            if (okCast && v0 >= Settings::landSlideMinSpeed) {
+                // 4.11.2：低速发短促滑行，避免把 0.5 s 的强制速度写入变成操作发黏
+                g_state.slideTime = Settings::landSlideTime * std::clamp(v0 / kSlideScaleRef, kSlideMinScale, 1.0f);
+                g_state.slideVX = vx;
+                g_state.slideVY = vy;
                 g_state.slide = true;
                 g_state.slideStart = Clock::now();
-                g_state.slideFrom = last;
+                g_state.slideFrom = v0;
                 g_state.lastLog = g_state.slideStart;
                 if (Settings::hookLog) {
-                    logger::info("[拉拽 #{}] 落地滑行：从 {:.0f} 单位/s 线性衰减（{:.2f} s），衔接 {}",
-                        serial, last, Settings::landSlideTime, a_why);
+                    logger::info("[拉拽 #{}] 落地滑行：从 {:.0f} 单位/s 线性衰减（{:.2f} s）{}，衔接 {}",
+                        serial, v0, g_state.slideTime, floored ? "（补足）" : "", a_why);
                 }
                 return;   // 保持 g_active=true，由 Apply 的 slide 分支继续写水平速度
             }
@@ -167,6 +205,7 @@ namespace HookPull
             g_state.endAt = endAt;
             g_state.speedMax = Settings::pullSpeedMax;
             g_state.arrive = Settings::pullArrive;
+            g_state.travel = travel;   // 4.11.2：补足冲量只用于极短行程（朝下扎地）
             g_state.lastLog = Clock::now();
         }
         g_active.store(true, std::memory_order_relaxed);
@@ -266,7 +305,7 @@ namespace HookPull
         float jumpDirX = 0.0f, jumpDirY = 0.0f;
         bool slide = false;
         Clock::time_point slideStart{};
-        float slideVX = 0.0f, slideVY = 0.0f, slideFrom = 0.0f;
+        float slideVX = 0.0f, slideVY = 0.0f, slideFrom = 0.0f, slideTime = 0.50f;
         {
             std::lock_guard l(g_lock);
             if (!g_state.active || g_state.controller != a_cc) {
@@ -293,6 +332,7 @@ namespace HookPull
             slideVX = g_state.slideVX;
             slideVY = g_state.slideVY;
             slideFrom = g_state.slideFrom;
+            slideTime = g_state.slideTime;
         }
 
         const auto now = Clock::now();
@@ -324,11 +364,11 @@ namespace HookPull
         // 4.11.0 落地滑行：从拉拽最后一帧速度线性衰减到 0，只写水平速度（竖直仍交给引擎）。
         if (slide) {
             const float st = std::chrono::duration<float>(now - slideStart).count();
-            if (st >= Settings::landSlideTime) {
+            if (st >= slideTime) {   // 4.11.2：本发时长随初速缩放，低速发短促滑行
                 End("落地滑行结束");
                 return;
             }
-            const float k = 1.0f - st / (std::max)(Settings::landSlideTime, 0.01f);
+            const float k = 1.0f - st / (std::max)(slideTime, 0.01f);
             q[0] = slideVX * k;
             q[1] = slideVY * k;
             if (Settings::hookLog && std::chrono::duration<float>(now - lastLog).count() >= 0.2f) {

@@ -182,6 +182,10 @@ namespace Settings
             landSlide = Bool(S, "bLandSlide", landSlide);
             landSlideTime = std::clamp(Float(S, "fLandSlideTime", landSlideTime), 0.1f, 1.5f);
             landSlideMinSpeed = (std::max)(Float(S, "fLandSlideMinSpeed", landSlideMinSpeed), 50.0f);
+            // 4.11.2：极短行程补足与滑行时长缩放
+            landSlideFloor = Bool(S, "bLandSlideFloor", landSlideFloor);
+            landSlideFloorSpeed = std::clamp(Float(S, "fLandSlideFloorSpeed", landSlideFloorSpeed), 50.0f, 1000.0f);
+            landSlideFloorTravel = (std::max)(Float(S, "fLandSlideFloorTravel", landSlideFloorTravel), 0.0f);
             // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
             airDiag = Bool(S, "bAirDiag", airDiag);
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
@@ -202,8 +206,9 @@ namespace Settings
                 heavySnap ? "跟随目标" : "走场景射线", dragDuration);
             logger::info("[拉拽] 启用 {}，最晚 {:.2f} s 结束，名义 {:.0f} / 最大 {:.0f} 单位/s，用时 {:.2f}~{:.2f} s，停在钩点前 {:.0f}（只水平拉）",
                 pullEnabled, pullEnd, pullSpeedNominal, pullSpeedMax, pullMinTime, pullMaxTime, pullStopBefore);
-            logger::info("[拉拽] 落地滑行 {}：{:.2f} s 线性衰减，低于 {:.0f} 单位/s 不接管",
-                landSlide ? "开" : "关", landSlideTime, landSlideMinSpeed);
+            logger::info("[拉拽] 落地滑行 {}：{:.2f} s 上限（随初速缩放），低于 {:.0f} 单位/s 不接管；短行程补足 {}（{:.0f} 单位/s，行程 <{:.0f}）",
+                landSlide ? "开" : "关", landSlideTime, landSlideMinSpeed,
+                landSlideFloor ? "开" : "关", landSlideFloorSpeed, landSlideFloorTravel);
         }
     }
 
