@@ -3,6 +3,7 @@
 //   跨 TU 拆分要给物理钩子里的每帧读写增加同步与接口，反而提高竞态风险；后续膨胀再拆 HookSlide.*。
 #include "HookPull.h"
 #include "Carry.h"
+#include "HookAttackGuard.h"
 #include "Settings.h"
 
 #include <xmmintrin.h>
@@ -570,6 +571,7 @@ namespace HookPull
             if (landed) {
                 // 4.11.1：不要求 g_state.active —— 落地早于出膛 / Begin 时也要记下
                 g_castLanded.store(true, std::memory_order_relaxed);
+                HookAttackGuard::OnLanding();   // 4.11.4：保护「落地立刻再射」不被攻击守卫仲裁
                 std::lock_guard l(g_lock);
                 if (g_state.active && !g_state.jump) {
                     g_state.landed = true;   // 拉拽活跃期间落地（4.11.0 原有路径）

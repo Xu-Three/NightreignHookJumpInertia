@@ -133,6 +133,11 @@ namespace Settings
     inline bool  landSlideFloor = true;
     inline float landSlideFloorSpeed = 250.0f;   // 补足的启动速度（单位/s）
     inline float landSlideFloorTravel = 100.0f;  // 行程小于此值才允许补足（单位）
+    // 4.11.4：攻击键与热键在近间隔内争抢 BFCO 跳跃攻击状态时的跨来源互斥
+    inline bool  attackGuard = true;
+    inline float attackGuardTime = 0.60f;        // 施放前多久内的 BfcoJumpStop 算冲突（秒）
+    inline float attackGuardLanding = 0.15f;    // 落地后多久内不仲裁（秒，防地面发误挂 B55）
+    inline std::string attackGuardStop = "attackStop";  // 冲突时同帧发的停止事件
 
     void Load();
 }

@@ -186,6 +186,11 @@ namespace Settings
             landSlideFloor = Bool(S, "bLandSlideFloor", landSlideFloor);
             landSlideFloorSpeed = std::clamp(Float(S, "fLandSlideFloorSpeed", landSlideFloorSpeed), 50.0f, 1000.0f);
             landSlideFloorTravel = (std::max)(Float(S, "fLandSlideFloorTravel", landSlideFloorTravel), 0.0f);
+            // 4.11.4 跨来源互斥 / 去重
+            attackGuard = Bool(S, "bAttackGuard", attackGuard);
+            attackGuardTime = std::clamp(Float(S, "fAttackGuardTime", attackGuardTime), 0.05f, 2.0f);
+            attackGuardLanding = std::clamp(Float(S, "fAttackGuardLanding", attackGuardLanding), 0.0f, 1.0f);
+            attackGuardStop = Str(S, "sAttackGuardStop", attackGuardStop);
             // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
             airDiag = Bool(S, "bAirDiag", airDiag);
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
@@ -209,6 +214,8 @@ namespace Settings
             logger::info("[拉拽] 落地滑行 {}：{:.2f} s 上限（随初速缩放），低于 {:.0f} 单位/s 不接管；短行程补足 {}（{:.0f} 单位/s，行程 <{:.0f}）",
                 landSlide ? "开" : "关", landSlideTime, landSlideMinSpeed,
                 landSlideFloor ? "开" : "关", landSlideFloorSpeed, landSlideFloorTravel);
+            logger::info("[钩爪] 攻击守卫 {}：施放前 {:.2f} s 内有跳跃攻击则同帧发 {}，落地 {:.2f} s 内不仲裁",
+                attackGuard ? "开" : "关", attackGuardTime, attackGuardStop.c_str(), attackGuardLanding);
         }
     }
 

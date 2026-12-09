@@ -1,8 +1,8 @@
-// HookAim.cpp：钩爪瞄准、目标解析、出膛回调与拉目标牵引（4.6.0 起 680+ 行，4.11.3 约 1000 行）。
-//   按仓库规范在此说明未拆分：这几部分共享同一套按施放序号缓存的状态（g_shot / g_targets / g_drag / g_published），
-//   跨 TU 拆分要额外做线程同步与接口，反而增加竞态风险；后续若继续膨胀，再按「牵引」单独拆出 HookDrag.*。
+// HookAim.cpp：钩爪瞄准、目标解析、出膛回调与拉目标牵引（4.11.4 约 1000 行）。按仓库规范说明未拆分：
+//   共享 g_shot / g_targets / g_drag / g_published 等按发缓存状态，跨 TU 拆分需额外线程同步与接口、竞态风险更高；后续膨胀再拆 HookDrag.*。
 #include "HookAim.h"
 #include "HookAirProbe.h"
+#include "HookAttackGuard.h"
 #include "HookFacing.h"
 #include "HookPull.h"
 #include "Settings.h"
@@ -258,7 +258,7 @@ namespace HookAim
             auto* player = RE::PlayerCharacter::GetSingleton();
             // 4.8.0 定稿：不读会闪烁的 bInJumpState，改由 HookPull 的空中 / 起跳物理钩子维护离地标志。
             //   空中施放标记必须在所有 skip 之前挂（未锁定空中也要），OAR 在动作开始时判断一次。
-            st.airborne = HookPull::IsInAir();
+            st.airborne = HookAttackGuard::Resolve(HookPull::IsInAir(), player, g_shot.cast);
             // 4.11.3 诊断标记：本发判据 + B56 施放结果回读写进一行，只加日志、不改判定。
             auto* mt = player ? player->AsMagicTarget() : nullptr;
             const bool markBefore = mt && g_airCastMark && mt->HasMagicEffect(g_airCastMark);
@@ -274,9 +274,6 @@ namespace HookAim
                 logger::info("[施放诊断 #{}] 物理离地 {}，B56 已发 {}，记录/施法器 {}/{}，B55 前 {} → 后 {}，分支 {}",
                     a_serial, st.airborne ? "是" : "否", castTried ? "是" : "否", g_airCastSpell ? "有" : "无",
                     player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant) ? "有" : "无", markBefore ? "有" : "无", markAfter ? "有" : "无", st.airborne ? "空中" : "地面");
-                logger::info("[钩爪 #{}] 空中诊断：施放瞬间物理离地 {}，空中标记 {}", a_serial,
-                    st.airborne ? "是（统一自拉）" : "否（地面分支）",
-                    markAfter ? "已挂" : (markBefore ? "有残留" : "无"));   // 4.11.3：修正旧文案「已施放」误导
             }
             if (!st.airborne && player && a_serial == CurrentSerial()) {
                 GroundStart(player, a_serial);
@@ -436,6 +433,9 @@ namespace HookAim
                 RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override
             {
                 if (!a_event || !a_event->tag.c_str() || std::string_view(a_event->tag.c_str()) != Settings::pullStartEvent) {
+                    if (a_event && a_event->tag.c_str()) {
+                        HookAttackGuard::OnGraphEvent(a_event->tag.c_str());
+                    }
                     return RE::BSEventNotifyControl::kContinue;
                 }
                 auto* player = RE::PlayerCharacter::GetSingleton();
