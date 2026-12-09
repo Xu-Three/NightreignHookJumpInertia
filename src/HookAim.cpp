@@ -1,7 +1,6 @@
-// HookAim.cpp：钩爪瞄准、目标解析、出膛回调与拉目标牵引（4.6.0 起 680+ 行，4.9.1 约 900 行）。
-//   按仓库规范在此说明未拆分：这几部分共享同一套按施放序号缓存的状态
-//   （g_shot / g_targets / g_drag / g_published），跨 TU 拆分要额外做线程同步与接口，
-//   反而增加竞态风险；后续若继续膨胀，再按「牵引」单独拆出 HookDrag.*。
+// HookAim.cpp：钩爪瞄准、目标解析、出膛回调与拉目标牵引（4.6.0 起 680+ 行，4.11.3 约 1000 行）。
+//   按仓库规范在此说明未拆分：这几部分共享同一套按施放序号缓存的状态（g_shot / g_targets / g_drag / g_published），
+//   跨 TU 拆分要额外做线程同步与接口，反而增加竞态风险；后续若继续膨胀，再按「牵引」单独拆出 HookDrag.*。
 #include "HookAim.h"
 #include "HookAirProbe.h"
 #include "HookFacing.h"
@@ -260,15 +259,24 @@ namespace HookAim
             // 4.8.0 定稿：不读会闪烁的 bInJumpState，改由 HookPull 的空中 / 起跳物理钩子维护离地标志。
             //   空中施放标记必须在所有 skip 之前挂（未锁定空中也要），OAR 在动作开始时判断一次。
             st.airborne = HookPull::IsInAir();
+            // 4.11.3 诊断标记：本发判据 + B56 施放结果回读写进一行，只加日志、不改判定。
+            auto* mt = player ? player->AsMagicTarget() : nullptr;
+            const bool markBefore = mt && g_airCastMark && mt->HasMagicEffect(g_airCastMark);
+            bool castTried = false;
             if (st.airborne && player && g_airCastSpell && a_serial == CurrentSerial()) {
                 if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
                     caster->CastSpellImmediate(g_airCastSpell, false, player, 1.0f, false, 0.0f, player);
+                    castTried = true;
                 }
             }
+            const bool markAfter = mt && g_airCastMark && mt->HasMagicEffect(g_airCastMark);
             if (Settings::airDiag && Settings::hookLog) {
+                logger::info("[施放诊断 #{}] 物理离地 {}，B56 已发 {}，记录/施法器 {}/{}，B55 前 {} → 后 {}，分支 {}",
+                    a_serial, st.airborne ? "是" : "否", castTried ? "是" : "否", g_airCastSpell ? "有" : "无",
+                    player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant) ? "有" : "无", markBefore ? "有" : "无", markAfter ? "有" : "无", st.airborne ? "空中" : "地面");
                 logger::info("[钩爪 #{}] 空中诊断：施放瞬间物理离地 {}，空中标记 {}", a_serial,
                     st.airborne ? "是（统一自拉）" : "否（地面分支）",
-                    g_airCastSpell ? "已施放" : "记录缺失");
+                    markAfter ? "已挂" : (markBefore ? "有残留" : "无"));   // 4.11.3：修正旧文案「已施放」误导
             }
             if (!st.airborne && player && a_serial == CurrentSerial()) {
                 GroundStart(player, a_serial);
@@ -441,7 +449,8 @@ namespace HookAim
                     g_shot.started = true;
                     g_shot.start = now;
                     if (Settings::hookLog) {
-                        logger::info("[钩爪 #{}] 剪辑开始（施放后 {:.3f} s）", g_shot.serial, since);
+                        logger::info("[钩爪 #{}] 剪辑开始（施放后 {:.3f} s，[施放诊断] 此刻物理离地 {}）",
+                            g_shot.serial, since, HookPull::IsInAir() ? "是" : "否");
                     }
                 } else if (g_shot.serial && g_shot.fallback && since < 1.5f) {
                     // 4.9.1：兜底之后真实事件才到。出膛回调还没触发就按真实时刻重新对齐（出膛 / 转向 / 拉拽 / 木偶都随之后移）；
@@ -980,7 +989,8 @@ namespace HookAim
             g_shot.fallback = true;
             g_shot.start = g_shot.cast + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(Settings::startFallback));
             if (Settings::hookLog) {
-                logger::warn("[钩爪 #{}] 没收到剪辑开始事件，按施放后 {:.2f} s 对齐", g_shot.serial, Settings::startFallback);
+                logger::warn("[钩爪 #{}] 没收到剪辑开始事件，按施放后 {:.2f} s 对齐（[施放诊断] 此刻物理离地 {}，本发无钩爪动作开播）",
+                    g_shot.serial, Settings::startFallback, HookPull::IsInAir() ? "是" : "否");
             }
         }
         a_out = g_shot;
