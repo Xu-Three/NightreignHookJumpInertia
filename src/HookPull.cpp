@@ -256,8 +256,13 @@ namespace HookPull
             const float yaw = player->GetAngleZ();
             const auto now = Clock::now();
             std::uint32_t serial = 0;
+            bool dirFromTarget = false;
+            float dirDevDeg = 0.0f;
             {
                 std::lock_guard l(g_lock);
+                // 4.12.2：记录交接前的拉拽状态（下面会把 active 置 true / State{} 会清 target）
+                const bool hadPull = g_state.active;
+                const RE::NiPoint3 pullTarget = g_state.target;
                 if (!g_state.active) {
                     serial = HookAim::CurrentSerial();
                     g_state = State{};
@@ -275,15 +280,31 @@ namespace HookPull
                 g_state.jumpSpeed = Settings::jumpForwardSpeed;
                 g_state.jumpBlend = Settings::jumpBlendTime;
                 g_state.jumpUntil = Settings::jumpHandoffTime;
-                g_state.jumpDirX = std::sin(yaw);
-                g_state.jumpDirY = std::cos(yaw);
+                // 4.12.2：空中钩爪命中派生钩爪跳时，交接方向对齐钩点前 100 的目标点，
+                //   避免角色沿 GO 时刻 yaw 冲、钩索却指向 3D 判定钩点的斜拖；速度曲线与 0.45 s 时长不变。
+                float dx = std::sin(yaw), dy = std::cos(yaw);
+                if (Settings::jumpDeriveDirection && hadPull && g_state.wasAir) {
+                    const auto p = player->GetPosition();
+                    const float tx = pullTarget.x - p.x, ty = pullTarget.y - p.y;
+                    const float n = std::sqrt(tx * tx + ty * ty);
+                    if (n > 1e-3f) {
+                        dx = tx / n;
+                        dy = ty / n;
+                        dirFromTarget = true;
+                    }
+                }
+                g_state.jumpDirX = dx;
+                g_state.jumpDirY = dy;
+                const float dot = dx * std::sin(yaw) + dy * std::cos(yaw);
+                dirDevDeg = std::acos(std::clamp(dot, -1.0f, 1.0f)) * 57.29578f;
                 g_state.lastLog = now;
             }
             g_active.store(true, std::memory_order_relaxed);
             Carry::Cancel("钩爪跳交接接管");   // 4.9.1
             if (Settings::hookLog) {
-                logger::info("[拉拽 #{}] 钩爪跳交接：{:.0f} → {:.0f} 单位/s（{:.3f} s），保持到 {:.2f} s", serial, from,
-                    Settings::jumpForwardSpeed, Settings::jumpBlendTime, Settings::jumpHandoffTime);
+                logger::info("[拉拽 #{}] 钩爪跳交接：{:.0f} → {:.0f} 单位/s（{:.3f} s），保持到 {:.2f} s，方向 {}（与朝向差 {:.1f}°）",
+                    serial, from, Settings::jumpForwardSpeed, Settings::jumpBlendTime, Settings::jumpHandoffTime,
+                    dirFromTarget ? "钩点" : "玩家朝向", dirDevDeg);
             }
             return true;
         }

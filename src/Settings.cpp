@@ -194,6 +194,7 @@ namespace Settings
             // 4.12.0 空中命中实体自动派生钩爪跳
             airJumpDerive = Bool(S, "bAirJumpDerive", airJumpDerive);
             jumpDeriveRelease = Bool(S, "bJumpDeriveRelease", jumpDeriveRelease);
+            jumpDeriveDirection = Bool(S, "bJumpDeriveDirection", jumpDeriveDirection);
             // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
             airDiag = Bool(S, "bAirDiag", airDiag);
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
@@ -223,6 +224,8 @@ namespace Settings
                 airJumpDerive ? "开" : "关");
             logger::info("[钩爪] 派生时视觉松钩提前 {}（改 Shot::release/back，0 = 原 {:.2f} s）",
                 jumpDeriveRelease ? "开" : "关", pullRelease);
+            logger::info("[钩爪] 派生交接方向对齐钩点 {}（0 = 玩家朝向；速度曲线与 {:.2f} s 时长不变）",
+                jumpDeriveDirection ? "开" : "关", jumpHandoffTime);
         }
     }
 

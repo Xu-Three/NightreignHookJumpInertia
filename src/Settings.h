@@ -143,6 +143,8 @@ namespace Settings
     inline bool  airJumpDerive = true;
     // 4.12.1：派生钩爪跳时把 Shot::release/back 提前到派生同帧（视觉松钩跟上已提前的收回音）
     inline bool  jumpDeriveRelease = true;
+    // 4.12.2：派生钩爪跳的交接方向对齐 g_state.target（钩点前 100），避免钩索斜拖；速度曲线与时长不变
+    inline bool  jumpDeriveDirection = true;
 
     void Load();
 }
