@@ -75,6 +75,8 @@ namespace Settings
     inline RE::FormID airCastSpell = 0xB56;        // 本插件：空中施放标记 SPEL（SKSE 只在物理离地时挂）
     // 4.12.3：派生钩爪跳专用机械特效 SPEL（B70 → ARTO B88/B89，提前时刻序列 JUMP_PULL）
     inline RE::FormID artJumpSpell = 0xB70;
+    // 4.12.4：收起机械特效 SPEL（B3E，Dispel with Keywords = kw_art），派生帧先驱散常规 B09/B0A
+    inline RE::FormID artOffSpell = 0xB3E;
     inline bool  airDiag = true;                   // 空中诊断日志（离地状态 / 水平速度来源 / 落地时刻）
     // 4.8.1：0 = 空中命中判定走 3D（可扎到下方地面），1 = 回退 4.8.0 的强制水平判定
     inline bool  airFlatAim = false;

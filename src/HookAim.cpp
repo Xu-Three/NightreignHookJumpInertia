@@ -51,6 +51,7 @@ namespace HookAim
         RE::SpellItem*          g_blockBrokenSpell = nullptr; // 4.7.0：00B910（Touch，给目标）
         RE::SpellItem*          g_airCastSpell = nullptr;     // 4.8.0：本插件 B56 空中施放标记
         RE::SpellItem*          g_artJumpSpell = nullptr;     // 4.12.3：B70 派生钩爪跳专用机械特效
+        RE::SpellItem*          g_artOffSpell = nullptr;      // 4.12.4：B3E 收起机械特效（驱散常规）
         RE::EffectSetting*      g_airCastMark = nullptr;      // 4.9.1：B55（地面分支驱散上一发残留）
         RE::EffectSetting*      g_cooldown1 = nullptr;        // 4.9.1：B58 / B59 两发充能冷却
         RE::EffectSetting*      g_cooldown2 = nullptr;
@@ -483,6 +484,7 @@ namespace HookAim
         g_blockBrokenSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::blockBrokenSpell, "EldenSkyrim.esp") : nullptr;
         g_airCastSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::airCastSpell, Settings::plugin) : nullptr;
         g_artJumpSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::artJumpSpell, Settings::plugin) : nullptr;
+        g_artOffSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::artOffSpell, Settings::plugin) : nullptr;
         g_airCastMark = dh ? dh->LookupForm<RE::EffectSetting>(Settings::airCastMarkID, Settings::plugin) : nullptr;
         g_cooldown1 = dh ? dh->LookupForm<RE::EffectSetting>(Settings::cooldown1ID, Settings::plugin) : nullptr;
         g_cooldown2 = dh ? dh->LookupForm<RE::EffectSetting>(Settings::cooldown2ID, Settings::plugin) : nullptr;
@@ -873,9 +875,14 @@ namespace HookAim
             // 4.12.3：派生帧施放提前时刻机械序列（B70 → ARTO B88/B89，mBegin 从这一帧起播），
             //   并把 Shot::release/back 按同一基准（相对 s.start）设为 t + JUMP_RELEASE/JUMP_BACK，
             //   让 HookPuppet 的 Hermite 收回与机械 NIF 的收纳段同步；4.12.1 的反向拉扯即因两者不同步。
-            //   常规机械特效在派生时由 move_air 被取代而不施放，故不会有两套 ARTO / 木偶实例。
+            // 4.12.4：常规机械特效（B14 → ARTO B80/B81）其实在剪辑 0 s 注解已施放，它的 mBegin
+            //   在 1.18~1.40 还会播一次收纳（实机「两次回收」）。故派生帧先施放 B3E（Dispel with
+            //   Keywords = kw_art）驱散 B09/B0A，再施放 B70；顺序不能反（新特效也带 kw_art）。
             if (Settings::jumpDeriveArt && g_artJumpSpell) {
                 if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
+                    if (g_artOffSpell) {
+                        caster->CastSpellImmediate(g_artOffSpell, false, player, 1.0f, false, 0.0f, player);
+                    }
                     caster->CastSpellImmediate(g_artJumpSpell, false, player, 1.0f, false, 0.0f, player);
                 }
                 std::lock_guard l(g_lock);
@@ -886,7 +893,7 @@ namespace HookAim
             }
             if (Settings::hookLog) {
                 logger::info("[钩爪 #{}] 空中命中实体：自动派生钩爪跳（NWS_HookAirJumpGo）{}", s.serial,
-                    Settings::jumpDeriveArt ? "，专用机械序列与提前松钩同帧" : "");
+                    Settings::jumpDeriveArt ? "，驱散常规机械特效 + 专用序列与提前松钩同帧" : "");
             }
         }
         // 4.7.0 方案 A：只有「锁定但不拉拽」（重目标 / 格挡中目标）才启用插件按钩点驱动；
