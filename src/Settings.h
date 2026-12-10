@@ -73,6 +73,8 @@ namespace Settings
     inline bool  breakOnHit = true;                // 钩爪到达锚点时施放破防（无伤害）
     // 4.8.0 空中施放
     inline RE::FormID airCastSpell = 0xB56;        // 本插件：空中施放标记 SPEL（SKSE 只在物理离地时挂）
+    // 4.12.3：派生钩爪跳专用机械特效 SPEL（B70 → ARTO B88/B89，提前时刻序列 JUMP_PULL）
+    inline RE::FormID artJumpSpell = 0xB70;
     inline bool  airDiag = true;                   // 空中诊断日志（离地状态 / 水平速度来源 / 落地时刻）
     // 4.8.1：0 = 空中命中判定走 3D（可扎到下方地面），1 = 回退 4.8.0 的强制水平判定
     inline bool  airFlatAim = false;
@@ -145,6 +147,9 @@ namespace Settings
     inline bool  jumpDeriveRelease = true;
     // 4.12.2：派生钩爪跳的交接方向对齐 g_state.target（钩点前 100），避免钩索斜拖；速度曲线与时长不变
     inline bool  jumpDeriveDirection = true;
+    // 4.12.3：派生钩爪跳专用机械序列（NIF 的 mBegin 从施放帧起播；下面两值须与 hook_ids.JUMP_RELEASE/JUMP_BACK 一致）
+    inline bool  jumpDeriveArt = true;
+    inline float jumpDeriveRelease = 0.65f, jumpDeriveBack = 0.70f;
 
     void Load();
 }

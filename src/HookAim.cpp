@@ -50,6 +50,7 @@ namespace HookAim
         RE::SpellItem*          g_breakAttackSpell = nullptr; // 4.7.0：000D71（Self，给玩家）
         RE::SpellItem*          g_blockBrokenSpell = nullptr; // 4.7.0：00B910（Touch，给目标）
         RE::SpellItem*          g_airCastSpell = nullptr;     // 4.8.0：本插件 B56 空中施放标记
+        RE::SpellItem*          g_artJumpSpell = nullptr;     // 4.12.3：B70 派生钩爪跳专用机械特效
         RE::EffectSetting*      g_airCastMark = nullptr;      // 4.9.1：B55（地面分支驱散上一发残留）
         RE::EffectSetting*      g_cooldown1 = nullptr;        // 4.9.1：B58 / B59 两发充能冷却
         RE::EffectSetting*      g_cooldown2 = nullptr;
@@ -481,6 +482,7 @@ namespace HookAim
         g_breakAttackSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::breakAttackSpell, "EldenSkyrim.esp") : nullptr;
         g_blockBrokenSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::blockBrokenSpell, "EldenSkyrim.esp") : nullptr;
         g_airCastSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::airCastSpell, Settings::plugin) : nullptr;
+        g_artJumpSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::artJumpSpell, Settings::plugin) : nullptr;
         g_airCastMark = dh ? dh->LookupForm<RE::EffectSetting>(Settings::airCastMarkID, Settings::plugin) : nullptr;
         g_cooldown1 = dh ? dh->LookupForm<RE::EffectSetting>(Settings::cooldown1ID, Settings::plugin) : nullptr;
         g_cooldown2 = dh ? dh->LookupForm<RE::EffectSetting>(Settings::cooldown2ID, Settings::plugin) : nullptr;
@@ -868,21 +870,23 @@ namespace HookAim
         //   让 HookPull::BeginJump 接上沿朝向 888.65 的惯性。
         if (Settings::airJumpDerive && ts.airborne && traj.hit && !ts.cancelled && !ts.pull) {
             player->NotifyAnimationGraph(RE::BSFixedString("NWS_HookAirJumpGo"));
-            // 4.12.1：派生钩爪跳时把视觉松钩提前到与派生同帧（起跳段 0 s 的收回音已提前）。
-            //   Shot::release/back 本就是每发可变的运行时字段，HookPuppet::Compute 每帧读取，
-            //   不需要新增事件 / 接口 / 重建时间契约；span 保持 pullBack-pullRelease，
-            //   Hermite 段完整播完，钩爪头不瞬移。机械 NIF 的 mBegin 仍按 1.18~1.25 播，
-            //   交接处可能有短暂不同步，用 ini 开关 A/B。
-            if (Settings::jumpDeriveRelease) {
+            // 4.12.3：派生帧施放提前时刻机械序列（B70 → ARTO B88/B89，mBegin 从这一帧起播），
+            //   并把 Shot::release/back 按同一基准（相对 s.start）设为 t + JUMP_RELEASE/JUMP_BACK，
+            //   让 HookPuppet 的 Hermite 收回与机械 NIF 的收纳段同步；4.12.1 的反向拉扯即因两者不同步。
+            //   常规机械特效在派生时由 move_air 被取代而不施放，故不会有两套 ARTO / 木偶实例。
+            if (Settings::jumpDeriveArt && g_artJumpSpell) {
+                if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
+                    caster->CastSpellImmediate(g_artJumpSpell, false, player, 1.0f, false, 0.0f, player);
+                }
                 std::lock_guard l(g_lock);
                 if (g_shot.serial == s.serial) {
-                    g_shot.release = t;
-                    g_shot.back = t + (Settings::pullBack - Settings::pullRelease);
+                    g_shot.release = t + Settings::jumpDeriveRelease;
+                    g_shot.back = t + Settings::jumpDeriveBack;
                 }
             }
             if (Settings::hookLog) {
                 logger::info("[钩爪 #{}] 空中命中实体：自动派生钩爪跳（NWS_HookAirJumpGo）{}", s.serial,
-                    Settings::jumpDeriveRelease ? "，视觉松钩提前到同帧" : "");
+                    Settings::jumpDeriveArt ? "，专用机械序列与提前松钩同帧" : "");
             }
         }
         // 4.7.0 方案 A：只有「锁定但不拉拽」（重目标 / 格挡中目标）才启用插件按钩点驱动；

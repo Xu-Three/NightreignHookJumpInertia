@@ -195,6 +195,7 @@ namespace Settings
             airJumpDerive = Bool(S, "bAirJumpDerive", airJumpDerive);
             jumpDeriveRelease = Bool(S, "bJumpDeriveRelease", jumpDeriveRelease);
             jumpDeriveDirection = Bool(S, "bJumpDeriveDirection", jumpDeriveDirection);
+            jumpDeriveArt = Bool(S, "bJumpDeriveArt", jumpDeriveArt);
             // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
             airDiag = Bool(S, "bAirDiag", airDiag);
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
@@ -226,6 +227,8 @@ namespace Settings
                 jumpDeriveRelease ? "开" : "关", pullRelease);
             logger::info("[钩爪] 派生交接方向对齐钩点 {}（0 = 玩家朝向；速度曲线与 {:.2f} s 时长不变）",
                 jumpDeriveDirection ? "开" : "关", jumpHandoffTime);
+            logger::info("[钩爪] 派生钩爪跳专用机械序列 {}（施放帧起播，松钩 +{:.2f} s / 交接 +{:.2f} s）",
+                jumpDeriveArt ? "开" : "关", jumpDeriveRelease, jumpDeriveBack);
         }
     }
 
