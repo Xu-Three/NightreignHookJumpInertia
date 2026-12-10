@@ -141,6 +141,8 @@ namespace Settings
     // 4.12.0：空中钩爪接触实体时自动派生钩爪跳（贴原作）。插件在出膛帧按实际 3D 判定命中发
     //   NWS_HookAirJumpGo；起跳段 0 s 的 NWS_HookJumpGo 注解触发 BeginJump 的沿朝向惯性交接。
     inline bool  airJumpDerive = true;
+    // 4.12.1：派生钩爪跳时把 Shot::release/back 提前到派生同帧（视觉松钩跟上已提前的收回音）
+    inline bool  jumpDeriveRelease = true;
 
     void Load();
 }

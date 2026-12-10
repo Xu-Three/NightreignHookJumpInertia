@@ -193,6 +193,7 @@ namespace Settings
             attackGuardStop = Str(S, "sAttackGuardStop", attackGuardStop);
             // 4.12.0 空中命中实体自动派生钩爪跳
             airJumpDerive = Bool(S, "bAirJumpDerive", airJumpDerive);
+            jumpDeriveRelease = Bool(S, "bJumpDeriveRelease", jumpDeriveRelease);
             // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
             airDiag = Bool(S, "bAirDiag", airDiag);
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
@@ -220,6 +221,8 @@ namespace Settings
                 attackGuard ? "开" : "关", attackGuardTime, attackGuardStop.c_str(), attackGuardLanding);
             logger::info("[钩爪] 空中命中派生钩爪跳 {}（接触实体时发 NWS_HookAirJumpGo，沿朝向惯性交接）",
                 airJumpDerive ? "开" : "关");
+            logger::info("[钩爪] 派生时视觉松钩提前 {}（改 Shot::release/back，0 = 原 {:.2f} s）",
+                jumpDeriveRelease ? "开" : "关", pullRelease);
         }
     }
 
