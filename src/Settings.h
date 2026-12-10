@@ -138,6 +138,9 @@ namespace Settings
     inline float attackGuardTime = 0.60f;        // 施放前多久内的 BfcoJumpStop 算冲突（秒）
     inline float attackGuardLanding = 0.15f;    // 落地后多久内不仲裁（秒，防地面发误挂 B55）
     inline std::string attackGuardStop = "attackStop";  // 冲突时同帧发的停止事件
+    // 4.12.0：空中钩爪接触实体时自动派生钩爪跳（贴原作）。插件在出膛帧按实际 3D 判定命中发
+    //   NWS_HookAirJumpGo；起跳段 0 s 的 NWS_HookJumpGo 注解触发 BeginJump 的沿朝向惯性交接。
+    inline bool  airJumpDerive = true;
 
     void Load();
 }

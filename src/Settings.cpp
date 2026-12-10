@@ -191,6 +191,8 @@ namespace Settings
             attackGuardTime = std::clamp(Float(S, "fAttackGuardTime", attackGuardTime), 0.05f, 2.0f);
             attackGuardLanding = std::clamp(Float(S, "fAttackGuardLanding", attackGuardLanding), 0.0f, 1.0f);
             attackGuardStop = Str(S, "sAttackGuardStop", attackGuardStop);
+            // 4.12.0 空中命中实体自动派生钩爪跳
+            airJumpDerive = Bool(S, "bAirJumpDerive", airJumpDerive);
             // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
             airDiag = Bool(S, "bAirDiag", airDiag);
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
@@ -216,6 +218,8 @@ namespace Settings
                 landSlideFloor ? "开" : "关", landSlideFloorSpeed, landSlideFloorTravel);
             logger::info("[钩爪] 攻击守卫 {}：施放前 {:.2f} s 内有跳跃攻击则同帧发 {}，落地 {:.2f} s 内不仲裁",
                 attackGuard ? "开" : "关", attackGuardTime, attackGuardStop.c_str(), attackGuardLanding);
+            logger::info("[钩爪] 空中命中派生钩爪跳 {}（接触实体时发 NWS_HookAirJumpGo，沿朝向惯性交接）",
+                airJumpDerive ? "开" : "关");
         }
     }
 

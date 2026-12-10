@@ -862,6 +862,16 @@ namespace HookAim
             }
         }
         const auto ts = GetTarget(s.serial);
+        // 4.12.0：空中钩爪接触实体（3D 判定命中）后自动派生钩爪跳，贴原作「判定接触 → 钩爪跳姿态 + 自拉惯性」。
+        //   只在出膛帧按实际轨迹判定，不依赖剪辑开播瞬间的物理状态或注入器 GO 时间窗；
+        //   NWS_HookAirJumpGo 由注入器 HookJumpHitAuto Start 起手，起跳段 0 s 的 NWS_HookJumpGo 注解
+        //   让 HookPull::BeginJump 接上沿朝向 888.65 的惯性。
+        if (Settings::airJumpDerive && ts.airborne && traj.hit && !ts.cancelled && !ts.pull) {
+            player->NotifyAnimationGraph(RE::BSFixedString("NWS_HookAirJumpGo"));
+            if (Settings::hookLog) {
+                logger::info("[钩爪 #{}] 空中命中实体：自动派生钩爪跳（NWS_HookAirJumpGo）", s.serial);
+            }
+        }
         // 4.7.0 方案 A：只有「锁定但不拉拽」（重目标 / 格挡中目标）才启用插件按钩点驱动；
         //   未锁定自拉仍用动作自带的 1375 前冲，拉目标由下面的 OnTargetHit 牵引。
         // 4.8.0 定稿：空中一律自拉，-Air / -AirLock / -AirLanded 三套动作的根位移都已清零，
