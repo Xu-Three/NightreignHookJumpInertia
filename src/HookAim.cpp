@@ -880,8 +880,8 @@ namespace HookAim
                 }
                 std::lock_guard l(g_lock);
                 if (g_shot.serial == s.serial) {
-                    g_shot.release = t + Settings::jumpDeriveRelease;
-                    g_shot.back = t + Settings::jumpDeriveBack;
+                    g_shot.release = t + Settings::jumpArtRelease;
+                    g_shot.back = t + Settings::jumpArtBack;
                 }
             }
             if (Settings::hookLog) {

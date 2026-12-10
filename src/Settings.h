@@ -149,7 +149,7 @@ namespace Settings
     inline bool  jumpDeriveDirection = true;
     // 4.12.3：派生钩爪跳专用机械序列（NIF 的 mBegin 从施放帧起播；下面两值须与 hook_ids.JUMP_RELEASE/JUMP_BACK 一致）
     inline bool  jumpDeriveArt = true;
-    inline float jumpDeriveRelease = 0.65f, jumpDeriveBack = 0.70f;
+    inline float jumpArtRelease = 0.65f, jumpArtBack = 0.70f;
 
     void Load();
 }
