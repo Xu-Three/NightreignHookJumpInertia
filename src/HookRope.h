@@ -1,4 +1,5 @@
 #pragma once
+#include "HookInertia.h"
 
 // 只解算视觉。所有时间相对剪辑起点，源收纳位姿相对当前出绳口和出膛轴。
 namespace HookRope
@@ -15,11 +16,13 @@ namespace HookRope
         Point mouth{}, rest{}, origin{}, anchor{}, tangent{};
         Matrix launcher{};
         float scale = 1, tau = 0, travel = 0, release = 0, span = 0;
+        float inertia = 1.0f;
         bool contact = false;
     };
 
     struct State
     {
+        HookInertia::History dynamics{};
         Point lockPos{}, previous{}, velocity{}, initialOffset{};
         Matrix launch{}, last{}, lockRotation{}, transport{};
         float lastTime = 0, reach = 0;
@@ -31,7 +34,7 @@ namespace HookRope
         Point head{};
         Matrix rotation{};
         Curve points{};
-        float arc = 0;
+        float arc = 0, deflection = 0;
     };
 
     struct Layout

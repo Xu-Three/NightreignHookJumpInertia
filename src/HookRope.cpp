@@ -166,6 +166,7 @@ namespace HookRope
         s.lastTime = in.tau;
         out.points.front() = in.mouth;
         out.points.back() = out.head;
+        out.deflection = ready ? HookInertia::Apply(in, s.dynamics, out) : 0.0f;
         out.arc = 0;
         for (int i = 1; i < samples; ++i) out.arc += (out.points[i]-out.points[i-1]).Length();
     }

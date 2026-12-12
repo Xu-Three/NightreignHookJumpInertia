@@ -114,6 +114,8 @@ namespace Settings
         void LoadHook()
         {
             constexpr auto S = "Hook";
+            const float strength = Float(S, "fRopeInertia", 1.0f);
+            ropeInertia = std::isfinite(strength) ? std::clamp(strength, 0.0f, 1.5f) : 1.0f;
             hookSkin = Bool(S, "bContinuousRope", hookSkin);
             hookPuppet = Bool(S, "bPuppet", hookPuppet);
             markerID = Hex(S, "sMarkerFormID", markerID);

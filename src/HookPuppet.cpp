@@ -32,7 +32,7 @@ namespace HookPuppet
             std::uint32_t serial = 0;
             HookAim::Clock::time_point start{};
             bool launched = false, done = false, logged = false;
-            float nextSample = 0;
+            float nextSample = 0, peak = 0;
             HookAim::Shot traj;
             HookRope::State pose;
         };
@@ -210,6 +210,7 @@ namespace HookPuppet
                 tr.path.back().p = drag;
             }
             HookRope::Input in;
+            in.inertia = Settings::ropeInertia;
             in.tau = tau;
             in.travel = tr.tEnd;
             in.release = s.release - s.launch;
@@ -229,6 +230,7 @@ namespace HookPuppet
 
             HookRope::Output out;
             HookRope::Evaluate(in, g_track.pose, out);
+            g_track.peak = (std::max)(g_track.peak, out.deflection);
             const auto& active = r.puppets.back();
             for (std::size_t k = 0; k + 1 < r.puppets.size(); ++k) {
                 Hide(r.puppets[k].head);
@@ -264,8 +266,9 @@ namespace HookPuppet
             }
             if (Settings::hookLog && t >= s.release && g_track.nextSample <= t - s.release && t < finish) {
                 g_track.nextSample = t - s.release + 0.028f;
-                logger::info("[钩索 #{}] 回卷 +{:.3f}，端距 {:.1f}，弧长 {:.1f}，{} 节，木偶 {}，连续 {}",
-                    s.serial, t - s.release, (out.head-in.mouth).Length(), out.arc, layout.used, r.puppets.size(), continuous);
+                logger::info("[钩索 #{}] 回卷 +{:.3f}，端距 {:.1f}，弧长 {:.1f}，{} 节，木偶 {}，连续 {}，惯性位移 {:.2f}，本发峰值 {:.2f}",
+                    s.serial, t - s.release, (out.head-in.mouth).Length(), out.arc, layout.used, r.puppets.size(), continuous,
+                    out.deflection, g_track.peak);
             }
         }
 
@@ -324,7 +327,7 @@ namespace HookPuppet
             return;
         }
         const bool curves = HookRope::Load("Data\\SKSE\\Plugins\\NightreignWylderSkills.rope");
-        logger::info("[钩索] 4.14.0 {}", curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
+        logger::info("[钩索] 4.15.0 绳腹惯性 {:.2f}，{}", Settings::ropeInertia, curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
         auto& trampoline = SKSE::GetTrampoline();
         FrameHook::func = trampoline.write_call<5>(frame, FrameHook::thunk);
         LateHook::func = trampoline.write_call<5>(late, LateHook::thunk);
