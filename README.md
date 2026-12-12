@@ -109,3 +109,7 @@ bLog=0
 ## 4.18.0 合并钩索包围盒刷新与连续绳短期复用
 
 保留主帧和晚帧，在每轮内自下而上刷新不同节点。相同区域内一份已卸下的绳模型最多复用三秒。回卷逐帧日志改为收纳时汇总。[Performance] bBatchBounds 和 bReuseTube 默认均为 1，设为 0 可分别关闭。
+
+## 4.19.0 精简三套桩柱模型的备用序列
+
+三个桩柱模型仅登记 mBegin、mLoop、mEnd，保留红温和火花。完整美术源文件保留。4.19.0 包含前两版的施放和钩索优化，需使用配套 ESP 与脚本。原生接口为 NWSPileNative 的全局 Bool Function SendStops(Actor target)。
