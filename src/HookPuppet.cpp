@@ -34,7 +34,7 @@ namespace HookPuppet
             std::uint32_t serial = 0;
             HookAim::Clock::time_point start{};
             bool launched = false, done = false, logged = false;
-            float nextSample = 0, peak = 0;
+            float peak = 0;
             HookAim::Shot traj;
             HookRope::State pose;
         };
@@ -165,8 +165,13 @@ namespace HookPuppet
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* tree = player ? player->Get3D(false) : nullptr;
             if (!tree) return;
-            auto r = Collect(tree);
-            if (r.launch) HookAim::SetLaunchPoint(shot.serial, r.launch->world.translate);
+            // 起手只需要最新的出绳口。Tick 可能替换整套模型，不能把旧节点带入 Compute。
+            RE::NiAVObject* launch = nullptr;
+            RE::BSVisit::TraverseScenegraphObjects(tree, [&](RE::NiAVObject* obj) {
+                if (obj->name.c_str() && std::string_view(obj->name.c_str()) == "NWS_LaunchPt") launch = obj;
+                return RE::BSVisit::BSVisitControl::kContinue;
+            });
+            if (launch) HookAim::SetLaunchPoint(shot.serial, launch->world.translate);
         }
 
         void Compute()
@@ -190,6 +195,8 @@ namespace HookPuppet
             if (t >= finish + 0.055f || t > 4.0f) {
                 HidePuppets(r);
                 for (auto* node : r.docks) Hide(node);
+                if (Settings::hookLog && g_track.logged)
+                    logger::info("[钩索 #{}] 已收纳，惯性位移峰值 {:.2f}", s.serial, g_track.peak);
                 g_track.done = true;
                 return;
             }
@@ -266,20 +273,55 @@ namespace HookPuppet
                 logger::info("[钩索 #{}] 首帧 {:.3f} s，轨迹起点误差 {:.2f}，短节 {}，派生 {}，松钩 {:.3f}，收好 {:.3f}",
                     s.serial, tau, (in.origin-in.rest).Length(), complete, s.jumpVisual, s.release, finish);
             }
-            if (Settings::hookLog && t >= s.release && g_track.nextSample <= t - s.release && t < finish) {
-                g_track.nextSample = t - s.release + 0.028f;
-                logger::info("[钩索 #{}] 回卷 +{:.3f}，端距 {:.1f}，弧长 {:.1f}，{} 节，木偶 {}，连续 {}，惯性位移 {:.2f}，本发峰值 {:.2f}",
-                    s.serial, t - s.release, (out.head-in.mouth).Length(), out.arc, layout.used, r.puppets.size(), continuous,
-                    out.deflection, g_track.peak);
+        }
+
+        // 每轮单独收集。先登记父节点再登记子节点，倒序刷新时所有子树都已更新。
+        struct BoundBatch
+        {
+            using Object = RE::NiAVObject;
+            std::array<Object*, 2048> slots{};
+            std::array<Object*, 1536> order;
+            std::size_t count = 0;
+
+            bool Add(Object* obj, unsigned depth = 0)
+            {
+                if (!obj) return true;
+                if (depth >= 128 || count + depth >= order.size()) return false;
+                auto h = reinterpret_cast<std::uintptr_t>(obj) >> 4;
+                h = (h ^ (h >> 11)) & (slots.size() - 1);
+                while (slots[h]) {
+                    if (slots[h] == obj) return true;
+                    h = (h + 1) & (slots.size() - 1);
+                }
+                slots[h] = obj;
+                auto* parent = obj->parent;
+                if (parent && (!parent->name.c_str() || std::string_view(parent->name.c_str()) != "NPC")) {
+                    if (!Add(parent, depth + 1)) return false;
+                }
+                order[count++] = obj;
+                return true;
             }
+        };
+
+        bool RefreshOnce()
+        {
+            BoundBatch batch;
+            for (auto& w : g_writes) {
+                if (!batch.Add(w.object.get())) return false;
+            }
+            while (batch.count) batch.order[--batch.count]->UpdateWorldBound();
+            return true;
         }
 
         void Apply()
         {
+            if (g_writes.empty()) return;
             for (auto& w : g_writes) {
                 w.object->local = w.local;
                 w.object->world = w.world;
             }
+            // 极端层级或实例过多时沿用原始路径，不丢弃任何刷新。
+            if (Settings::batchBounds && RefreshOnce()) return;
             for (auto& w : g_writes) {
                 for (auto* o = w.object.get(); o; o = o->parent) {
                     o->UpdateWorldBound();
@@ -331,7 +373,7 @@ namespace HookPuppet
             return;
         }
         const bool curves = HookRope::Load("Data\\SKSE\\Plugins\\NightreignWylderSkills.rope");
-        logger::info("[钩索] 4.17.0 绳腹惯性 {:.2f}，{}", Settings::ropeInertia, curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
+        logger::info("[钩索] 4.18.0 绳腹惯性 {:.2f}，{}", Settings::ropeInertia, curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
         auto& trampoline = SKSE::GetTrampoline();
         FrameHook::func = trampoline.write_call<5>(frame, FrameHook::thunk);
         LateHook::func = trampoline.write_call<5>(late, LateHook::thunk);

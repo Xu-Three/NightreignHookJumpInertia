@@ -5,6 +5,8 @@
 namespace Settings
 {
     // 袭击桩柱红温点光源，与钩索开关独立。
+    inline bool batchBounds = true;
+    inline bool reuseTube = true;
     inline bool fastPile = true;
     inline bool castTiming = false;
     inline bool pileLight = true;

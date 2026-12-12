@@ -241,6 +241,8 @@ namespace Settings
         LoadInertia();
         LoadHook();
 
+        batchBounds = Bool("Performance", "bBatchBounds", true);
+        reuseTube = Bool("Performance", "bReuseTube", true);
         fastPile = Bool("Performance", "bFastPile", true);
         castTiming = Bool("Performance", "bCastTiming", false);
         constexpr auto section = "PileHeatLight";

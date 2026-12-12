@@ -1,4 +1,5 @@
 #include "HookSkin.h"
+#include <chrono>
 #include "HookTube.h"
 #include "Settings.h"
 
@@ -17,6 +18,16 @@ namespace HookSkin
         };
         Instance tube;
         bool failed = false;
+        using Clock = std::chrono::steady_clock;
+        Clock::time_point expiry{};
+
+        RE::NiNode* CurrentScene()
+        {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* cell = player ? player->GetParentCell() : nullptr;
+            auto* loaded = cell && cell->IsAttached() ? cell->GetRuntimeData().loadedData : nullptr;
+            return loaded ? loaded->cell3D.get() : nullptr;
+        }
 
         void Refresh(RE::NiAVObject* node)
         {
@@ -33,6 +44,7 @@ namespace HookSkin
                 }
             }
             tube = Instance{};
+            expiry = {};
         }
 
         bool Fail(const char* reason)
@@ -92,8 +104,13 @@ namespace HookSkin
             if (!node || !(node->world.scale > 0.0001f)) return false;
             if (tube.root && tube.cell.get() == scene && tube.parent.get() == node && tube.root->parent == node)
                 return true;
-            Release();
-            if (!Load()) return false;
+            const bool reuse = tube.root && !tube.root->parent && !tube.parent && Settings::reuseTube &&
+                tube.cell.get() == scene && Clock::now() < expiry;
+            if (!reuse) {
+                Release();
+                if (!Load()) return false;
+            }
+            expiry = {};
             tube.cell.reset(scene);
             tube.parent.reset(node);
             node->AttachChild(tube.root.get(), true);
@@ -103,7 +120,32 @@ namespace HookSkin
     }
 
     void Begin() { tube.visible = false; }
-    void End() { if (tube.root && !tube.visible) Release(); }
+    void End()
+    {
+        if (!tube.root || tube.visible) return;
+        if (!Settings::hookSkin || !Settings::reuseTube || tube.cell.get() != CurrentScene()) {
+            Release();
+            return;
+        }
+        if (!tube.parent) {
+            if (Clock::now() >= expiry || tube.root->parent) Release();
+            return;
+        }
+        if (tube.root->parent != tube.parent.get()) {
+            Release();
+            return;
+        }
+        tube.root->SetAppCulled(true);
+        tube.parent->DetachChild(tube.root.get());
+        Refresh(tube.parent.get());
+        if (tube.root->parent) {
+            Release();
+            return;
+        }
+        tube.parent = {};
+        tube.valid = false;
+        expiry = Clock::now() + std::chrono::seconds(3);
+    }
     void Reset() { Release(); failed = false; }
 
     bool Draw(const HookRope::Output& curve, float scale, const HookRope::Matrix& launcher, std::uint32_t serial)
@@ -136,7 +178,7 @@ namespace HookSkin
         tube.serial = serial;
         tube.previous = pose.rings.front();
         tube.valid = tube.visible = true;
-        if (fresh) logger::info("[连续钩索 #{}] 独立蒙皮已挂接，65 骨，弧长 {:.2f}", serial, curve.arc);
+        if (fresh && Settings::hookLog) logger::info("[连续钩索 #{}] 独立蒙皮已挂接，65 骨，弧长 {:.2f}", serial, curve.arc);
         return true;
     }
 }

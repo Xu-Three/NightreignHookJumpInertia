@@ -26,7 +26,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "4.17.0";   // 与 version.txt / xmake.lua 同步
+    constexpr auto kVersion = "4.18.0";   // 与 version.txt / xmake.lua 同步
 
     // 4.9.1：前置框架自检。缺任何一个都会让钩爪 / 桩柱的某段链路静默失效，以前只能靠人工比对日志。
     //   只记日志，不改变行为（TDM 另由 HookFacing / HookAim 取接口时记录）。
@@ -68,7 +68,7 @@ namespace
         auto log = std::make_shared<spdlog::logger>("log", std::move(sink));
         spdlog::set_default_logger(std::move(log));
         spdlog::set_level(spdlog::level::info);
-        spdlog::flush_on(spdlog::level::info);
+        spdlog::flush_on(spdlog::level::warn);
     }
 
     void OnMessage(SKSE::MessagingInterface::Message* a_msg)

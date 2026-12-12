@@ -154,5 +154,6 @@ namespace CastTiming
         }
         if (fired) logger::info("[计时] 钩爪 #{}，装备至效果 {} ms，效果至开播 {} ms，至出绳处理 {} ms，兜底 {}",
             shot.serial, Ms(equip, shot.cast), shot.fallback ? -1 : Ms(shot.cast, shot.start), Ms(shot.cast, now), shot.fallback);
+        if (done.mode >= 0 || fired) spdlog::default_logger()->flush();
     }
 }
