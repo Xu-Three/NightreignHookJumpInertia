@@ -5,27 +5,26 @@
 // 每个环的 +Y 顺着中心线，X/Z 决定截面。在首环跨帧、其余环沿绳传递滚转。
 namespace HookTube
 {
-    using namespace HookRope;
     struct Pose
     {
-        std::array<Matrix, samples> rings{};
-        Point center{};
+        std::array<HookRope::Matrix, HookRope::samples> rings{};
+        HookRope::Point center{};
         float radius = 0;
     };
 
-    inline bool Solve(const Output& curve, float scale, Matrix seed, Pose& pose)
+    inline bool Solve(const HookRope::Output& curve, float scale, HookRope::Matrix seed, Pose& pose)
     {
         if (!(scale > 0 && scale <= 10 && curve.arc >= 1 && curve.arc < 100000)) return false;
         const auto& p = curve.points;
         pose.center = (p.front() + p.back()) * 0.5f;
         float extent = 0;
-        Point direction = HookPose::Col(seed, 1);
-        for (int i = 0; i < samples; ++i) {
+        HookRope::Point direction = HookPose::Col(seed, 1);
+        for (int i = 0; i < HookRope::samples; ++i) {
             const float distance = (p[i] - pose.center).Length();
             if (!std::isfinite(distance) || distance > 100000) return false;
             extent = (std::max)(extent, distance);
-            auto left = i ? p[i] - p[i-1] : Point{};
-            auto right = i+1 < samples ? p[i+1] - p[i] : Point{};
+            auto left = i ? p[i] - p[i-1] : HookRope::Point{};
+            auto right = i+1 < HookRope::samples ? p[i+1] - p[i] : HookRope::Point{};
             const bool a = left.Length() > 0.0001f, b = right.Length() > 0.0001f;
             if (a) left = HookPose::Normalize(left);
             if (b) right = HookPose::Normalize(right);

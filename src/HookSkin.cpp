@@ -6,13 +6,12 @@ namespace HookSkin
 {
     namespace
     {
-        using namespace HookRope;
         struct Instance
         {
             RE::NiPointer<RE::NiNode> root, cell, parent;
-            std::array<RE::NiAVObject*, samples> bones{};
+            std::array<RE::NiAVObject*, HookRope::samples> bones{};
             RE::BSGeometry* mesh = nullptr;
-            Matrix previous{};
+            HookRope::Matrix previous{};
             std::uint32_t serial = 0;
             bool valid = false, visible = false;
         };
@@ -64,9 +63,9 @@ namespace HookSkin
             if (meshes != 1 || !tube.mesh || tube.mesh->parent != root) return Fail("网格层级异常");
             const auto& skin = tube.mesh->GetGeometryRuntimeData().skinInstance;
             if (!skin || !skin->skinData || !skin->skinPartition || skin->rootParent != root ||
-                skin->skinData->bones != samples || !skin->bones || !skin->boneWorldTransforms)
+                skin->skinData->bones != HookRope::samples || !skin->bones || !skin->boneWorldTransforms)
                 return Fail("蒙皮数据或骨数异常");
-            for (int i = 0; i < samples; ++i) {
+            for (int i = 0; i < HookRope::samples; ++i) {
                 auto* bone = skin->bones[i];
                 const auto name = std::string("NWS_Tube_") + std::to_string(i);
                 if (!bone || bone->parent != root || !bone->name.c_str() || name != bone->name.c_str() ||
@@ -107,7 +106,7 @@ namespace HookSkin
     void End() { if (tube.root && !tube.visible) Release(); }
     void Reset() { Release(); failed = false; }
 
-    bool Draw(const Output& curve, float scale, const Matrix& launcher, std::uint32_t serial)
+    bool Draw(const HookRope::Output& curve, float scale, const HookRope::Matrix& launcher, std::uint32_t serial)
     {
         if (!Settings::hookSkin || failed || curve.arc < 1 || !Bind()) return false;
         HookTube::Pose pose;
@@ -119,7 +118,7 @@ namespace HookSkin
         local.rotate = HookPose::Transpose(parent.rotate);
         local.translate = local.rotate * (pose.center - parent.translate) / parent.scale;
         local.scale = 1.0f / parent.scale;
-        for (int i = 0; i < samples; ++i) {
+        for (int i = 0; i < HookRope::samples; ++i) {
             auto& bone = tube.bones[i]->local;
             bone.translate = curve.points[i] - pose.center;
             bone.rotate = pose.rings[i];
