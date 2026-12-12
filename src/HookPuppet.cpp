@@ -246,13 +246,13 @@ namespace HookPuppet
             for (int i = 0; i < kSegments; ++i) {
                 auto* node = active.segs[i];
                 if (!node) continue;
-                if (!layout.dockPool && i < layout.used) Put(node, layout.pieces[i]);
+                if (!layout.usesShortSegments && i < layout.used) Put(node, layout.pieces[i]);
                 else Hide(node);
             }
             for (auto* node : r.docks) {
                 const auto name = std::string_view(node->name.c_str());
                 const int i = 10 * (name[12]-'0') + (name[13]-'0');
-                if (layout.dockPool && i < layout.used && r.dockPool[i] == node) Put(node, layout.pieces[i]);
+                if (layout.usesShortSegments && i < layout.used && r.dockPool[i] == node) Put(node, layout.pieces[i]);
                 else Hide(node);
             }
             if (Settings::hookLog && !g_track.logged) {
