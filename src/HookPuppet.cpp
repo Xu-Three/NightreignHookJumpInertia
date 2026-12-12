@@ -373,7 +373,7 @@ namespace HookPuppet
             return;
         }
         const bool curves = HookRope::Load("Data\\SKSE\\Plugins\\NightreignWylderSkills.rope");
-        logger::info("[钩索] 4.19.0 绳腹惯性 {:.2f}，{}", Settings::ropeInertia, curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
+        logger::info("[钩索] 4.19.1 绳腹惯性 {:.2f}，{}", Settings::ropeInertia, curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
         auto& trampoline = SKSE::GetTrampoline();
         FrameHook::func = trampoline.write_call<5>(frame, FrameHook::thunk);
         LateHook::func = trampoline.write_call<5>(late, LateHook::thunk);

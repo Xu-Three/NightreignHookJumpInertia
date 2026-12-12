@@ -113,7 +113,7 @@ namespace Settings
     //   每次与帧同步约 44 ms、5 个中位 221 ms）。只在地面分支发，空中分支由 B57 NWSHookAirStart 负责。
     inline std::vector<std::string> startStopEvents{ "TKDodgeStop", "attackStop", "IdleStop", "blockStop", "blockHitStop" };
     inline RE::FormID airCastMarkID = 0xB55;   // 空中施放标记 MGEF（地面分支时驱散上一发残留）
-    inline RE::FormID cooldown1ID = 0xB58, cooldown2ID = 0xB59;   // 两发充能冷却（检测旧令牌绕过冷却）
+    inline RE::FormID cooldown1ID = 0xB58, cooldown2ID = 0xB59;   // 共享冷却与免费追加标记（检测旧令牌）
     inline bool  hookLog = true;
     // 3.9.2 锁朝向（HookFacing.h）：施放时向 TDM 要偏航控制权，自拉剪辑开始后 lockUntil 秒释放
     inline bool  lockFacing = true;

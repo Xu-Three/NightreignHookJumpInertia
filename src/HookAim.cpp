@@ -21,6 +21,7 @@ namespace HookAim
             bool   resolved = false;      // 解析任务已跑完
             bool   pull = false;          // Mass <= 阈值 → 拉目标
             bool   cancelled = false;     // 被后一发接管
+            bool   cooldownAtCast = false; // 冷却末尾追加时，出膛前原冷却可能已经结束。
             bool   airborne = false;      // 4.8.0：施放时由物理状态钩子判定离地
             float  mass = 0.0f;
             float  distance = 0.0f;
@@ -53,7 +54,7 @@ namespace HookAim
         RE::SpellItem*          g_artJumpSpell = nullptr;     // 4.12.3：B70 派生钩爪跳专用机械特效
         RE::SpellItem*          g_artOffSpell = nullptr;      // 4.12.4：B3E 收起机械特效（驱散常规）
         RE::EffectSetting*      g_airCastMark = nullptr;      // 4.9.1：B55（地面分支驱散上一发残留）
-        RE::EffectSetting*      g_cooldown1 = nullptr;        // 4.9.1：B58 / B59 两发充能冷却
+        RE::EffectSetting*      g_cooldown1 = nullptr;        // 4.19.1：B58 共享冷却，B59 免费追加机会
         RE::EffectSetting*      g_cooldown2 = nullptr;
         bool                    g_tokenWarned = false;        // 4.9.1：旧令牌绕过冷却只警告一次（主循环访问）
         std::map<std::uint32_t, TargetState> g_targets;  // 4.6.0：只保留最近 4 发
@@ -260,6 +261,10 @@ namespace HookAim
             auto* player = RE::PlayerCharacter::GetSingleton();
             // 4.8.0 定稿：不读会闪烁的 bInJumpState，改由 HookPull 的空中 / 起跳物理钩子维护离地标志。
             //   空中施放标记必须在所有 skip 之前挂（未锁定空中也要），OAR 在动作开始时判断一次。
+            if (player && g_cooldown1) {
+                auto* target = player->AsMagicTarget();
+                st.cooldownAtCast = target && target->HasMagicEffect(g_cooldown1);
+            }
             st.airborne = HookAttackGuard::Resolve(HookPull::IsInAir(), player, g_shot.cast);
             // 4.11.3 诊断标记：本发判据 + B56 施放结果回读写进一行，只加日志、不改判定。
             auto* mt = player ? player->AsMagicTarget() : nullptr;
@@ -488,7 +493,7 @@ namespace HookAim
         g_airCastMark = dh ? dh->LookupForm<RE::EffectSetting>(Settings::airCastMarkID, Settings::plugin) : nullptr;
         g_cooldown1 = dh ? dh->LookupForm<RE::EffectSetting>(Settings::cooldown1ID, Settings::plugin) : nullptr;
         g_cooldown2 = dh ? dh->LookupForm<RE::EffectSetting>(Settings::cooldown2ID, Settings::plugin) : nullptr;
-        logger::info("[钩爪] 空中标记效果 {}，冷却效果 {}/{}", g_airCastMark ? "OK" : "无",
+        logger::info("[钩爪] 空中标记效果 {}，共享冷却 {}，追加标记 {}", g_airCastMark ? "OK" : "无",
             g_cooldown1 ? "OK" : "无", g_cooldown2 ? "OK" : "无");
         logger::info("[钩爪] TDM {}，牵引硬直 {}，拉目标标记 {}，锁定自拉标记 {}，破防 {}/{}，空中标记 {}",
             g_tdm ? "OK" : "无", g_dragSpell ? "OK" : "无", g_markSpell ? "OK" : "无", g_lockMarkSpell ? "OK" : "无",
@@ -831,11 +836,12 @@ namespace HookAim
         if (!player) {
             return;
         }
-        // 4.9.1：出膛时（施放后 ≥ 0.4 s）两条冷却都不在 = 本发没经过 NWSHookItem 的冷却门禁，
+        // 追加不重启计时。施放与出膛均无共享冷却时，才提示检查旧令牌。
         //   通常是旧存档里仍绑定环战技 CostBBSpell 的令牌（README 4.9.0「代价」）。只警告一次，不改行为。
         if (!g_tokenWarned && g_cooldown1 && g_cooldown2) {
             auto* mt = player->AsMagicTarget();
-            if (mt && !mt->HasMagicEffect(g_cooldown1) && !mt->HasMagicEffect(g_cooldown2)) {
+            if (mt && !mt->HasMagicEffect(g_cooldown1) && !mt->HasMagicEffect(g_cooldown2) &&
+                !GetTarget(s.serial).cooldownAtCast) {
                 g_tokenWarned = true;
                 logger::warn("[钩爪 #{}] 本发没有挂上冷却：收藏栏令牌可能仍是旧存档里绑定 CostBBSpell 的实例，"
                              "请 player.removeitem / additem 重新获取钩爪射击令牌并重新加入收藏栏",
