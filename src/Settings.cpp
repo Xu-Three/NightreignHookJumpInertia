@@ -241,6 +241,8 @@ namespace Settings
         LoadInertia();
         LoadHook();
 
+        fastPile = Bool("Performance", "bFastPile", true);
+        castTiming = Bool("Performance", "bCastTiming", false);
         constexpr auto section = "PileHeatLight";
         pileLight = Bool(section, "bEnabled", true);
         pileLog = Bool(section, "bLog", false);

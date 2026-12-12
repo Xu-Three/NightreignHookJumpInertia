@@ -20,12 +20,13 @@
 #include "HookPuppet.h"
 #include "HookSkin.h"
 #include "PileLight.h"
+#include "CastTiming.h"
 #include "HookPull.h"
 #include "Settings.h"
 
 namespace
 {
-    constexpr auto kVersion = "4.16.0";   // 与 version.txt / xmake.lua 同步
+    constexpr auto kVersion = "4.17.0";   // 与 version.txt / xmake.lua 同步
 
     // 4.9.1：前置框架自检。缺任何一个都会让钩爪 / 桩柱的某段链路静默失效，以前只能靠人工比对日志。
     //   只记日志，不改变行为（TDM 另由 HookFacing / HookAim 取接口时记录）。
@@ -81,6 +82,7 @@ namespace
             if (Settings::enabled) {
                 Carry::OnDataLoaded();
             }
+            CastTiming::Install();
             HookAim::OnDataLoaded();
             HookFacing::OnDataLoaded();
             break;
@@ -96,6 +98,7 @@ namespace
                 Carry::OnGameLoaded();
             }
             HookAim::OnGameLoaded();
+            CastTiming::OnLoad();
             HookFacing::OnGameLoaded();
             HookPull::OnGameLoaded();
             break;
@@ -114,13 +117,15 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
         logger::warn("旧版独立补丁 NightreignHookJumpInertia.dll 仍在加载：钩爪跳惯性会被处理两次，请在 MO2 中禁用“追踪者钩爪跳惯性补丁”");
     }
     Settings::Load();
+    if (auto* papyrus = SKSE::GetPapyrusInterface(); !papyrus || !papyrus->Register(CastTiming::Register))
+        logger::error("[施放] 未能注册桩柱起手接口");
     SKSE::AllocTrampoline(64);
     if (Settings::enabled) {
         Carry::Install();
     }
     HookPull::Install();   // 4.0.0：SetLinearVelocityImpl 拉拽（需要在 Settings::Load 之后）
     // 4.6.0：帧钩子还驱动 HookAim::Tick（出膛回调 / 平滑牵引），开启拉目标时也必须挂上
-    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled || Settings::targetPull || Settings::pileLight) {
+    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled || Settings::targetPull || Settings::pileLight || Settings::castTiming) {
         HookPuppet::Install();
     }
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);

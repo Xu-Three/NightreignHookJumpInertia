@@ -1,0 +1,158 @@
+#include "CastTiming.h"
+#include "HookAim.h"
+#include "Settings.h"
+
+namespace CastTiming
+{
+    namespace
+    {
+        using Clock = std::chrono::steady_clock;
+        using Time = Clock::time_point;
+        using Result = RE::BSEventNotifyControl;
+        constexpr auto nextEvent = Result::kContinue;
+
+        int Ms(Time start, Time end)
+        {
+            if (start == Time{} || end < start || end - start > 5s) return -1;
+            return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
+        }
+
+        struct Record
+        {
+            Time equip{}, effect{}, stops{}, clip{}, art{};
+            int mode = -1;
+        };
+
+        std::mutex guard;
+        Record pile;
+        Time hookEquip{}, pileEquip{};
+        std::uint32_t reported = 0;
+        std::array<RE::FormID, 8> ids{};
+
+        // 默认注册为非 tasklet 原生函数，同一调用中完成八个事件，返回后才允许 PlayIdle。
+        bool SendStops(RE::StaticFunctionTag*, RE::Actor* actor)
+        {
+            if (!actor || actor != RE::PlayerCharacter::GetSingleton() || !Settings::fastPile) return false;
+            static const char* const events[] = {
+                "TkDodgeStop", "MCO_DodgeStop", "attackstop", "idlestop",
+                "blockStop", "blockHitStop", "idlestop", "BfcoJumpStop"
+            };
+            for (const auto* name : events) actor->NotifyAnimationGraph(RE::BSFixedString(name));
+            if (Settings::castTiming) {
+                std::lock_guard lock(guard);
+                if (pile.mode == 0 || pile.mode == 1) pile.stops = Clock::now();
+            }
+            return true;
+        }
+
+        struct Monitor final :
+            RE::BSTEventSink<RE::TESEquipEvent>,
+            RE::BSTEventSink<RE::TESMagicEffectApplyEvent>,
+            RE::BSTEventSink<RE::BSAnimationGraphEvent>
+        {
+            Result ProcessEvent(const RE::TESEquipEvent* e, RE::BSTEventSource<RE::TESEquipEvent>*) override
+            {
+                if (!e || !e->equipped || !e->baseObject || (e->baseObject != ids[6] && e->baseObject != ids[7]) ||
+                    e->actor.get() != RE::PlayerCharacter::GetSingleton()) return nextEvent;
+                std::lock_guard lock(guard);
+                (e->baseObject == ids[6] ? pileEquip : hookEquip) = Clock::now();
+                return nextEvent;
+            }
+
+            Result ProcessEvent(const RE::TESMagicEffectApplyEvent* e, RE::BSTEventSource<RE::TESMagicEffectApplyEvent>*) override
+            {
+                if (!e || !e->magicEffect) return nextEvent;
+                for (int k = 0; k < 6; ++k) {
+                    if (e->magicEffect != ids[k]) continue;
+                    if (e->target.get() != RE::PlayerCharacter::GetSingleton()) break;
+                    std::lock_guard lock(guard);
+                    if (k < 3) {
+                        pile = {};
+                        pile.mode = k;
+                        pile.effect = Clock::now();
+                        pile.equip = pileEquip;
+                        pileEquip = {};
+                    } else if (pile.mode == k - 3 && pile.art == Time{}) {
+                        pile.art = Clock::now();
+                    }
+                    break;
+                }
+                return nextEvent;
+            }
+
+            Result ProcessEvent(const RE::BSAnimationGraphEvent* e, RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override
+            {
+                if (!e || !e->tag.c_str() || std::string_view(e->tag.c_str()) != "Collision_AttackStart") return nextEvent;
+                std::lock_guard lock(guard);
+                if (pile.mode >= 0 && pile.clip == Time{}) pile.clip = Clock::now();
+                return nextEvent;
+            }
+        };
+        Monitor monitor;
+    }
+
+    bool Register(RE::BSScript::IVirtualMachine* vm)
+    {
+        if (!vm) return false;
+        vm->RegisterFunction("SendStops", "NWSPileNative", SendStops, false);
+        return true;
+    }
+
+    void Install()
+    {
+        logger::info("[施放] 桩柱同帧停止 {}，计时 {}", Settings::fastPile, Settings::castTiming);
+        if (!Settings::castTiming) return;
+        auto* dh = RE::TESDataHandler::GetSingleton();
+        auto* holder = RE::ScriptEventSourceHolder::GetSingleton();
+        if (!dh || !holder) return;
+        constexpr RE::FormID local[] = { 0x801, 0x802, 0x803, 0x809, 0x80A, 0x80B, 0x800, 0xB00 };
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            auto* form = dh->LookupForm(local[i], Settings::plugin);
+            if (form) ids[i] = form->GetFormID();
+        }
+        holder->AddEventSink<RE::TESEquipEvent>(&monitor);
+        holder->AddEventSink<RE::TESMagicEffectApplyEvent>(&monitor);
+    }
+
+    void OnLoad()
+    {
+        if (!Settings::castTiming) return;
+        {
+            std::lock_guard lock(guard);
+            pile = {};
+            pileEquip = hookEquip = {};
+            reported = 0;
+        }
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) player->AddAnimationGraphEventSink(&monitor);
+    }
+
+    void Tick()
+    {
+        if (!Settings::castTiming) return;
+        const auto now = Clock::now();
+        HookAim::Shot shot;
+        const bool fired = HookAim::Get(shot) && shot.fired && shot.serial != reported;
+        Record done;
+        Time equip;
+        {
+            std::lock_guard lock(guard);
+            if (pile.mode >= 0 && now - pile.effect >= 1500ms) {
+                done = pile;
+                pile = {};
+            }
+            if (fired) {
+                reported = shot.serial;
+                equip = hookEquip;
+                if (equip <= shot.cast) hookEquip = {};
+            }
+        }
+        if (done.mode >= 0) {
+            const char* names[] = { "地面", "蓄力", "空中" };
+            logger::info("[计时] 桩柱 {}，装备至效果 {} ms，效果至停止完成 {} ms，至攻击注解 {} ms，至机械效果 {} ms",
+                names[done.mode], Ms(done.equip, done.effect), Ms(done.effect, done.stops),
+                Ms(done.effect, done.clip), Ms(done.effect, done.art));
+        }
+        if (fired) logger::info("[计时] 钩爪 #{}，装备至效果 {} ms，效果至开播 {} ms，至出绳处理 {} ms，兜底 {}",
+            shot.serial, Ms(equip, shot.cast), shot.fallback ? -1 : Ms(shot.cast, shot.start), Ms(shot.cast, now), shot.fallback);
+    }
+}
