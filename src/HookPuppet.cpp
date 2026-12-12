@@ -23,7 +23,7 @@ namespace HookPuppet
             RE::NiAVObject* ropeRoot = nullptr;
             RE::NiAVObject* launch = nullptr;
             std::vector<RE::NiAVObject*> headRest, docks;
-            std::array<RE::NiAVObject*, HookRope::shortCount> small{};
+            std::array<RE::NiAVObject*, HookRope::shortCount> dockPool{};
             std::vector<Puppet> puppets;
         };
         struct Track
@@ -116,7 +116,7 @@ namespace HookPuppet
                     for (auto* p = r.ropeRoot->parent; p; p = p->parent) {
                         if (p == node->parent) {
                             const auto name = std::string_view(node->name.c_str());
-                            r.small[(name[12]-'0')*10 + name[13]-'0'] = node;
+                            r.dockPool[(name[12]-'0')*10 + name[13]-'0'] = node;
                             break;
                         }
                     }
@@ -241,18 +241,18 @@ namespace HookPuppet
             Put(active.head, head);
 
             HookRope::Layout layout;
-            const bool complete = std::all_of(r.small.begin(), r.small.end(), [](auto* n) { return n != nullptr; });
+            const bool complete = std::all_of(r.dockPool.begin(), r.dockPool.end(), [](auto* n) { return n != nullptr; });
             if (t < finish) HookRope::Arrange(out, complete, in.scale, layout);
             for (int i = 0; i < kSegments; ++i) {
                 auto* node = active.segs[i];
                 if (!node) continue;
-                if (!layout.small && i < layout.used) Put(node, layout.pieces[i]);
+                if (!layout.dockPool && i < layout.used) Put(node, layout.pieces[i]);
                 else Hide(node);
             }
             for (auto* node : r.docks) {
                 const auto name = std::string_view(node->name.c_str());
                 const int i = 10 * (name[12]-'0') + (name[13]-'0');
-                if (layout.small && i < layout.used && r.small[i] == node) Put(node, layout.pieces[i]);
+                if (layout.dockPool && i < layout.used && r.dockPool[i] == node) Put(node, layout.pieces[i]);
                 else Hide(node);
             }
             if (Settings::hookLog && !g_track.logged) {

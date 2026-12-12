@@ -37,7 +37,7 @@ namespace HookRope
     struct Layout
     {
         std::array<RE::NiTransform, shortCount> pieces{};
-        bool small = false;
+        bool usesShortSegments = false;
         int used = 0;
     };
 

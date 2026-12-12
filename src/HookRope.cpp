@@ -175,9 +175,9 @@ namespace HookRope
     {
         layout.used = 0;
         if (out.arc < 1.0f || !std::isfinite(out.arc)) return;
-        layout.small = hasShort && out.arc <= 520.0f * scale;
-        const float unit = layout.small ? 8.0f : 32.0f;
-        const int capacity = layout.small ? shortCount : longCount;
+        layout.usesShortSegments = hasShort && out.arc <= 520.0f * scale;
+        const float unit = layout.usesShortSegments ? 8.0f : 32.0f;
+        const int capacity = layout.usesShortSegments ? shortCount : longCount;
         const int count = std::clamp(static_cast<int>(std::round(out.arc / (unit * scale))), 1, capacity);
         float before = 0;
         int cursor = 1;
