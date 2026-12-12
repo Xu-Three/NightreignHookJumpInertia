@@ -4,6 +4,12 @@
 // 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2 并入追踪者技艺，惯性部分的键名不变（只是换了段名）。
 namespace Settings
 {
+    // 袭击桩柱红温点光源，与钩索开关独立。
+    inline bool pileLight = true;
+    inline bool pileLog = false;
+    inline float pileIntensity = 1.15f;
+    inline float pileRadiusScale = 1.0f;
+
     inline std::string plugin = "NightreignWylderSkills.esp";
 
     // ---- [Inertia] 钩爪跳滞空攻击保持惯性（Carry.h）----

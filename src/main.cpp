@@ -19,12 +19,13 @@
 #include "HookFacing.h"
 #include "HookPuppet.h"
 #include "HookSkin.h"
+#include "PileLight.h"
 #include "HookPull.h"
 #include "Settings.h"
 
 namespace
 {
-    constexpr auto kVersion = "4.15.0";   // 与 version.txt / xmake.lua 同步
+    constexpr auto kVersion = "4.16.0";   // 与 version.txt / xmake.lua 同步
 
     // 4.9.1：前置框架自检。缺任何一个都会让钩爪 / 桩柱的某段链路静默失效，以前只能靠人工比对日志。
     //   只记日志，不改变行为（TDM 另由 HookFacing / HookAim 取接口时记录）。
@@ -85,10 +86,12 @@ namespace
             break;
         case SKSE::MessagingInterface::kPreLoadGame:
             HookSkin::Reset();
+            PileLight::Reset();
             break;
         case SKSE::MessagingInterface::kPostLoadGame:
         case SKSE::MessagingInterface::kNewGame:
             HookSkin::Reset();
+            PileLight::Reset();
             if (Settings::enabled) {
                 Carry::OnGameLoaded();
             }
@@ -117,7 +120,7 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
     }
     HookPull::Install();   // 4.0.0：SetLinearVelocityImpl 拉拽（需要在 Settings::Load 之后）
     // 4.6.0：帧钩子还驱动 HookAim::Tick（出膛回调 / 平滑牵引），开启拉目标时也必须挂上
-    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled || Settings::targetPull) {
+    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled || Settings::targetPull || Settings::pileLight) {
         HookPuppet::Install();
     }
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);

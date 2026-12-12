@@ -240,5 +240,14 @@ namespace Settings
         plugin = Str("General", "sPlugin", plugin);
         LoadInertia();
         LoadHook();
+
+        constexpr auto section = "PileHeatLight";
+        pileLight = Bool(section, "bEnabled", true);
+        pileLog = Bool(section, "bLog", false);
+        const float intensity = Float(section, "fIntensity", 1.15f);
+        const float radius = Float(section, "fRadiusScale", 1.0f);
+        pileIntensity = std::isfinite(intensity) ? std::clamp(intensity, 0.0f, 3.0f) : 1.15f;
+        pileRadiusScale = std::isfinite(radius) ? std::clamp(radius, 0.25f, 2.0f) : 1.0f;
+        logger::info("[红温灯] 启用 {}，亮度 {:.2f}，半径倍率 {:.2f}", pileLight, pileIntensity, pileRadiusScale);
     }
 }
