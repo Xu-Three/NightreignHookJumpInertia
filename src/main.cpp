@@ -18,12 +18,13 @@
 #include "HookAim.h"
 #include "HookFacing.h"
 #include "HookPuppet.h"
+#include "HookSkin.h"
 #include "HookPull.h"
 #include "Settings.h"
 
 namespace
 {
-    constexpr auto kVersion = "4.13.0";   // 与 version.txt / xmake.lua 同步
+    constexpr auto kVersion = "4.14.0";   // 与 version.txt / xmake.lua 同步
 
     // 4.9.1：前置框架自检。缺任何一个都会让钩爪 / 桩柱的某段链路静默失效，以前只能靠人工比对日志。
     //   只记日志，不改变行为（TDM 另由 HookFacing / HookAim 取接口时记录）。
@@ -82,8 +83,12 @@ namespace
             HookAim::OnDataLoaded();
             HookFacing::OnDataLoaded();
             break;
+        case SKSE::MessagingInterface::kPreLoadGame:
+            HookSkin::Reset();
+            break;
         case SKSE::MessagingInterface::kPostLoadGame:
         case SKSE::MessagingInterface::kNewGame:
+            HookSkin::Reset();
             if (Settings::enabled) {
                 Carry::OnGameLoaded();
             }

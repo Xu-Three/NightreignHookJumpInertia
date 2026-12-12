@@ -34,6 +34,7 @@ namespace Settings
     // 3.9.0（用户：恢复 3.6.x 的发射方式——朝角色前方直接发射，飞到最远后下落，角色总是自拉；不要准心、转身、未命中分支）：
     //   插件只负责视觉：按角色朝向模拟钩爪轨迹（直线 → 急速下落，逐段射线，落点 = 碰到的地面 / 物体），逐帧摆木偶钩爪与钩索。
     //   3.8.0 的准心 / 转身（SetHeading 导致连续使用被拉回旧起点，3.8.1 移到主线程后用户实测 bFaceAnchor=0 才好）/ 分档 / 未命中全部撤下。
+    inline bool       hookSkin = true;         // 独立连续绳失败时沿用双节池
     inline bool       hookPuppet = true;       // 逐帧驱动木偶钩爪头 / 钩索（NWS_PHead / NWS_PRope00~55）
     inline RE::FormID markerID = 0xB08;        // 钩爪射击动作标记 MGEF
     inline float mouthRight = 12.0f, mouthAhead = 40.0f, mouthUp = 110.0f;   // 估计的出膛点（相对角色：右 / 前 / 上）

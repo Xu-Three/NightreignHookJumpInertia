@@ -114,6 +114,7 @@ namespace Settings
         void LoadHook()
         {
             constexpr auto S = "Hook";
+            hookSkin = Bool(S, "bContinuousRope", hookSkin);
             hookPuppet = Bool(S, "bPuppet", hookPuppet);
             markerID = Hex(S, "sMarkerFormID", markerID);
             mouthRight = Float(S, "fMouthRight", mouthRight);

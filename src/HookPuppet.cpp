@@ -1,6 +1,7 @@
 #include "HookPose.h"
 #include "HookRope.h"
 #include "HookPuppet.h"
+#include "HookSkin.h"
 #include "HookAim.h"
 #include "HookFacing.h"
 #include "HookPull.h"
@@ -242,7 +243,8 @@ namespace HookPuppet
 
             HookRope::Layout layout;
             const bool complete = std::all_of(r.dockPool.begin(), r.dockPool.end(), [](auto* n) { return n != nullptr; });
-            if (t < finish) HookRope::Arrange(out, complete, in.scale, layout);
+            const bool continuous = t < finish && HookSkin::Draw(out, in.scale, in.launcher, s.serial);
+            if (t < finish && !continuous) HookRope::Arrange(out, complete, in.scale, layout);
             for (int i = 0; i < kSegments; ++i) {
                 auto* node = active.segs[i];
                 if (!node) continue;
@@ -262,8 +264,8 @@ namespace HookPuppet
             }
             if (Settings::hookLog && t >= s.release && g_track.nextSample <= t - s.release && t < finish) {
                 g_track.nextSample = t - s.release + 0.028f;
-                logger::info("[钩索 #{}] 回卷 +{:.3f}，端距 {:.1f}，弧长 {:.1f}，{} 节，木偶 {}",
-                    s.serial, t - s.release, (out.head-in.mouth).Length(), out.arc, layout.used, r.puppets.size());
+                logger::info("[钩索 #{}] 回卷 +{:.3f}，端距 {:.1f}，弧长 {:.1f}，{} 节，木偶 {}，连续 {}",
+                    s.serial, t - s.release, (out.head-in.mouth).Length(), out.arc, layout.used, r.puppets.size(), continuous);
             }
         }
 
@@ -291,7 +293,9 @@ namespace HookPuppet
                 HookFacing::Update();   // 3.9.2：锁朝向到时释放
                 Prepare();
                 HookAim::Tick();        // 4.6.0：出膛回调与平滑牵引独立于木偶实例
+                HookSkin::Begin();
                 Compute();
+                HookSkin::End();
                 Apply();
             }
             static inline REL::Relocation<decltype(thunk)> func;
@@ -320,7 +324,7 @@ namespace HookPuppet
             return;
         }
         const bool curves = HookRope::Load("Data\\SKSE\\Plugins\\NightreignWylderSkills.rope");
-        logger::info("[钩索] 4.13.0 {}", curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
+        logger::info("[钩索] 4.14.0 {}", curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
         auto& trampoline = SKSE::GetTrampoline();
         FrameHook::func = trampoline.write_call<5>(frame, FrameHook::thunk);
         LateHook::func = trampoline.write_call<5>(late, LateHook::thunk);
