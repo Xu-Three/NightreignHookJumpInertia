@@ -26,12 +26,33 @@ namespace CastSwitch
         RE::EffectSetting* pileMarker{};
         RE::EffectSetting* cooldown{};
 
-        // 810 在点数不足时也可能发送分支通知。以当帧真实的 808 及未冷却为准，
-        // 拒绝输入不得覆盖前一招的模型、钩索或视角保护。
-        bool CanTakeOver(RE::PlayerCharacter* player)
+        // 810 的 808/817 会随输入重新计算条件。HasMagicEffect 在条件不满足时
+        // 也能命中休眠中的标记，须检查玩家身上这一批的真实生效状态。
+        bool CanTakeOver(RE::PlayerCharacter* player, bool cleanup = false)
         {
             auto* target = player ? player->AsMagicTarget() : nullptr;
-            return target && pileMarker && cooldown && target->HasMagicEffect(pileMarker) && !target->HasMagicEffect(cooldown);
+            auto* list = target ? target->GetActiveEffectList() : nullptr;
+            if (!list || !pileMarker || !cooldown) return false;
+            using Flag = RE::ActiveEffect::Flag;
+            bool active = false, cooling = false;
+            std::vector<RE::ActiveEffect*> fresh;
+            for (auto* effect : *list) {
+                if (!effect || effect->flags.any(Flag::kDispelled)) continue;
+                auto* base = effect->GetBaseObject();
+                if (!base) continue;
+                const bool inactive = effect->flags.any(Flag::kInactive);
+                if (base == pileMarker && !inactive) active = true;
+                if (base == cooldown && !inactive) cooling = true;
+                if (!cleanup || effect->elapsedSeconds > .3f) continue;
+                if ((base == pileMarker && inactive) || base->GetFormID() == pile.back()) fresh.push_back(effect);
+            }
+            if (active && !cooling) return true;
+            // 松开后退键后，原本因点数不足而休眠的标记会误替换下一招跳跃攻击。
+            // 只在拒绝时撤下刚生成的选片标记，不驱散钩爪和付费产生的冷却。
+            for (auto* effect : fresh) effect->Dispel(true);
+            if (cleanup && Settings::pileLog) logger::info(
+                "[换招] 拒绝桩柱 标记={} 冷却={} 已清理={}", active, cooling, fresh.size());
+            return false;
         }
 
         // 事件只提交请求。帧回调只暂缓当下可用的切换键，不写已保存的控制状态。
@@ -131,7 +152,7 @@ namespace CastSwitch
                 if (auto* tasks = SKSE::GetTaskInterface()) {
                     tasks->AddTask([ticket, kind]() {
                         auto* player = RE::PlayerCharacter::GetSingleton();
-                        if (!player || ticket != epoch.load() || (kind != 0 && !CanTakeOver(player))) return;
+                        if (!player || ticket != epoch.load() || (kind != 0 && !CanTakeOver(player, true))) return;
                         const auto count = kind == 0 ? Clear(player, pile) : Clear(player, hook);
                         if (!count) return;
                         if (kind != 0) {
