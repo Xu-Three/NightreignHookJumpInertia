@@ -86,7 +86,7 @@ namespace PileSurface
         if (end.z > foot.z + 42.f && scene.Pick(end, { end.x, end.y, foot.z - 24.f }, hit) &&
             hit.pos.z > foot.z + 18.f && hit.pos.z < end.z - 2.f && hit.normal.z < .78f) {
             const Point retreat{ foot.x - end.x, foot.y - end.y, 0.f };
-            end += retreat * (std::min)(.85f, 18.f / (std::max)(1.f, retreat.Length()));
+            end = end + retreat * (std::min)(.85f, 18.f / (std::max)(1.f, retreat.Length()));
         }
         if (scene.Pick({ end.x, end.y, start.z + 84.f }, { end.x, end.y, start.z - 26.f }, hit) &&
             hit.normal.z > .52f && end.z < hit.pos.z + 16.f && hit.pos.z < foot.z + 64.f) {
