@@ -7,6 +7,8 @@ namespace PileOrigin
     namespace
     {
         using Point = RE::NiPoint3;
+        constexpr float chestHeight = 83.f;
+
         bool Valid(const Point& p)
         {
             return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
@@ -18,7 +20,7 @@ namespace PileOrigin
             std::uint32_t filter;
             float scale;
 
-            bool Probe(const Point& from, const Point& to, Point& hit, float& normalZ) const
+            bool Probe(const Point& from, const Point& to, Point& hit, Point& normal) const
             {
                 if ((to - from).Length() < .01f) return false;
                 RE::bhkPickData pick;
@@ -45,10 +47,34 @@ namespace PileOrigin
                 hit = from + (to - from) * result.hitFraction;
                 float n[4];
                 _mm_storeu_ps(n, result.normal.quad);
-                normalZ = n[2];
-                return std::isfinite(normalZ);
+                normal = { n[0], n[1], n[2] };
+                return Valid(normal);
             }
         };
+
+        // 贴墙向下击发时，沿斜射线退回的符文可能停在角色腰间，直到再次靠近才爆。
+        // 沿墙水平挪开，保留取好的高度和离墙距离。先试桩口一侧，转角处再试另一侧。
+        Point BesideWall(const Surface& scene, Point chest, Point start, Point end, Point wall)
+        {
+            Point side{ wall.y, -wall.x, 0.f };
+            const float len = side.Length();
+            if (len < .01f) return end;
+            side = side * (1.f / len);
+            const auto offset = [&](Point p) { return (p.x - chest.x) * side.x + (p.y - chest.y) * side.y; };
+            const float first = offset(start) < 0.f ? -34.f : 34.f;
+            for (float width : { first, -first }) {
+                const auto candidate = end + side * (width - offset(end));
+                const auto ray = candidate - chest;
+                Point hit, normal;
+                // 给侧面的墙角留出余量，不跨过斜木构，也不让符文埋入地面。
+                if (scene.Probe(chest, candidate + ray * (10.f / ray.Length()), hit, normal)) continue;
+                const float below = (std::min)(candidate.z - 16.f, chest.z - chestHeight + 18.f);
+                if (scene.Probe(candidate, { candidate.x, candidate.y, below }, hit, normal)) continue;
+                return candidate;
+            }
+            // 两侧封死时退回原射线的起点，不穿墙，不补发。
+            return chest;
+        }
 
         Point Resolve(RE::Actor* actor, Point start)
         {
@@ -61,23 +87,27 @@ namespace PileOrigin
             actor->GetCollisionFilterInfo(filter);
             const Surface scene{ world, (filter.filter & 0xffff0000u) | static_cast<std::uint32_t>(RE::COL_LAYER::kLOS),
                 RE::bhkWorld::GetWorldScale() };
-            const Point chest = foot + Point(0, 0, 83);
+            const Point chest = foot + Point(0, 0, chestHeight);
             auto end = start;
-            Point hit;
-            float normalZ;
-            if (scene.Probe(chest, start, hit, normalZ) && normalZ < .52f) {
+            Point hit, normal, wall;
+            const bool blocked = scene.Probe(chest, start, hit, wall) && wall.z < .52f;
+            if (blocked) {
                 const auto retreat = chest - hit;
                 end = hit + retreat * (std::min)(1.f, 26.f / (std::max)(1.f, retreat.Length()));
             }
             // 斜木构可能只挡住桩口下方。给会下落的地火留出通向地板的空间。
-            if (end.z > foot.z + 42.f && scene.Probe(end, { end.x, end.y, foot.z - 24.f }, hit, normalZ) &&
-                hit.z > foot.z + 18.f && hit.z < end.z - 2.f && normalZ < .78f) {
+            if (end.z > foot.z + 42.f && scene.Probe(end, { end.x, end.y, foot.z - 24.f }, hit, normal) &&
+                hit.z > foot.z + 18.f && hit.z < end.z - 2.f && normal.z < .78f) {
                 const Point retreat{ foot.x - end.x, foot.y - end.y, 0.f };
                 end += retreat * (std::min)(.85f, 18.f / (std::max)(1.f, retreat.Length()));
             }
-            if (scene.Probe({ end.x, end.y, start.z + 84.f }, { end.x, end.y, start.z - 26.f }, hit, normalZ) &&
-                normalZ > .52f && end.z < hit.z + 16.f && hit.z < foot.z + 64.f) {
+            if (scene.Probe({ end.x, end.y, start.z + 84.f }, { end.x, end.y, start.z - 26.f }, hit, normal) &&
+                normal.z > .52f && end.z < hit.z + 16.f && hit.z < foot.z + 64.f) {
                 end.z = hit.z + 16.f;
+            }
+            if (blocked && start.z < foot.z + 16.f && end.z < chest.z &&
+                Point{ end.x - foot.x, end.y - foot.y, 0.f }.Length() < 28.f) {
+                return BesideWall(scene, chest, start, end, wall);
             }
             return end;
         }
