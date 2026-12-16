@@ -26,6 +26,7 @@ namespace PileFire
             float age{}, next{};
             bool ignited{};
             int checks{};
+            std::array<bool, 12> flameStarted{};
             RE::BSSoundHandle loop;
             bool playing{};
             std::array<RE::NiPointer<RE::BSTempEffectParticle>, 12> effects{};
@@ -91,18 +92,49 @@ namespace PileFire
             }
         }
 
+        RE::NiControllerSequence* FireLoop(RE::NiAVObject* object)
+        {
+            if (!object) return nullptr;
+            auto* manager = object->GetController<RE::NiControllerManager>();
+            if (!manager) {
+                auto* root = object->GetObjectByName(RE::BSFixedString("FireWallFX01"));
+                if (root && root != object) manager = root->GetController<RE::NiControllerManager>();
+            }
+            auto* loop = manager ? manager->GetSequenceByName("mLoop") : nullptr;
+            return loop && loop->owner == manager ? loop : nullptr;
+        }
+
+        // 旧版由危害物的 BeginLoopEnd 行为图驱动。独立粒子实例没有该行为图。
+        // 克隆完成后只启动一次模型自带的燃烧循环，保留原有材质、亮度和火焰大小。
+        void Animate(Field& field)
+        {
+            for (std::size_t i = 0; i < field.plan.count; ++i) {
+                const auto& effect = field.effects[i];
+                if (field.flameStarted[i] || !effect || !effect->particleObject) continue;
+                auto* loop = FireLoop(effect->particleObject.get());
+                if (!loop && effect->age < .5f) continue;
+                field.flameStarted[i] = true;
+                const bool idle = loop && loop->Inactive();
+                const bool started = idle && loop->Activate(0, true, 1.f, 0.f, nullptr, false);
+                if (Settings::pileLog && i == 0) logger::info(
+                    "[火焰动画 #{}] 找到={} 原待机={} 已启动={}", field.serial, loop != nullptr, idle, started);
+            }
+        }
+
         void CheckEffects(Field& field)
         {
             constexpr float times[] = { .5f, 5.f, 9.5f };
             if (!Settings::pileLog || field.checks >= 3 || field.age < Delay(field.mode) + times[field.checks]) return;
             if (field.playing) logger::info("[燃烧声 #{}] {:.1f}s 活跃={}",
                 field.serial, times[field.checks], field.loop.IsPlaying());
-            int loaded = 0, aligned = 0;
+            int loaded = 0, aligned = 0, animated = 0;
             float farthest = 0;
             for (std::size_t i = 0; i < field.plan.count; ++i) {
                 const auto& e = field.effects[i];
                 if (!e || !e->particleObject) continue;
                 ++loaded;
+                auto* loop = FireLoop(e->particleObject.get());
+                if (loop && loop->Animating()) ++animated;
                 const auto& tr = e->particleObject->world;
                 const auto& pt = field.plan.points[i];
                 const auto error = (tr.translate - pt.pos - pt.normal * 2.5f).Length();
@@ -112,6 +144,7 @@ namespace PileFire
                 if (i == 0) logger::info("[朝向 #{}] 模型轴={:.3f},{:.3f},{:.3f} 存活={:.2f}/{:.2f}",
                     field.serial, axis.x, axis.y, axis.z, e->age, e->lifetime);
             }
+            logger::info("[火焰动画 #{}] {:.1f}s 播放 {}/{}", field.serial, times[field.checks], animated, field.plan.count);
             logger::info("[火场 #{}] {:.1f}s 模型载入 {}/{} 对齐={} 最大偏差={:.1f}",
                 field.serial, times[field.checks], loaded, field.plan.count, aligned, farthest);
             ++field.checks;
@@ -253,6 +286,7 @@ namespace PileFire
             }
             if (f.age >= f.next) {
                 if (!f.ignited) Ignite(f, player->GetParentCell());
+                Animate(f);
                 CheckEffects(f);
                 // 慢帧不累积伤害，暂停也不补结算。
                 do { f.next += interval; } while (f.next <= f.age);
