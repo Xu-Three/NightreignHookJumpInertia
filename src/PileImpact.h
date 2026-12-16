@@ -13,6 +13,7 @@ namespace PileImpact
     };
 
     bool Install();
+    void OnDataLoaded();
     void Reset();
     void Release(std::uint32_t serial);
     void Dispatch();

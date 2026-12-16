@@ -1,5 +1,8 @@
 #include "PileImpact.h"
 #include "Settings.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -61,6 +64,8 @@ namespace PileImpact
         std::vector<Bound> bound;
         std::vector<Pending> pending;
         std::atomic<RE::BGSExplosion*> prototype{};
+        // 仅缓存本插件的三条静态表单。环战技共享的粉尘、冲击以及其它招式不受影响。
+        std::array<const RE::BGSExplosion*, 3> companions{};
         thread_local PerkFrame* perkFrame{};
         thread_local SpellFrame* spellFrame{};
 
@@ -86,11 +91,20 @@ namespace PileImpact
         {
             static bool thunk(RE::Explosion* blast, RE::NiPoint3* point, RE::Actor* target)
             {
-                if (Ours(blast)) {
+                const auto* base = blast ? blast->GetBaseObject() : nullptr;
+                const bool primary = base && base == prototype.load(std::memory_order_relaxed);
+                const bool companion = base && std::find(companions.begin(), companions.end(), base) != companions.end();
+                if (primary || companion) {
                     auto* player = RE::PlayerCharacter::GetSingleton();
-                    if (!target || !player || target == player || target->IsDead() || target->IsDisabled() ||
-                        !target->IsHostileToActor(player)) return false;
-                    if (!original(blast, point, target)) return false;
+                    const bool hostile = target && player && target != player && !target->IsDead() &&
+                        !target->IsDisabled() && target->IsHostileToActor(player);
+                    // 零基础伤害的附带爆炸也会走原生命中流程。只筛选受击者，不改力道和增益。
+                    if (companion) {
+                        if (Settings::pileLog && target) logger::info("[附带] {:08X} 目标={:08X} 敌对={}",
+                            base->GetFormID(), target->GetFormID(), hostile);
+                        return hostile && original(blast, point, target);
+                    }
+                    if (!hostile || !original(blast, point, target)) return false;
                     const auto id = blast->GetHandle();
                     const auto actor = target->GetHandle();
                     std::lock_guard lock(gate);
@@ -197,6 +211,19 @@ namespace PileImpact
             std::memcpy(&offset, reinterpret_cast<const void*>(where + 1), sizeof(offset));
             return where + 5 + offset == REL::ID(expected).address();
         }
+    }
+
+    void OnDataLoaded()
+    {
+        auto* data = RE::TESDataHandler::GetSingleton();
+        if (!data) return;
+        constexpr char plugin[] = "NightreignWylderSkills.esp";
+        companions = { data->LookupForm<RE::BGSExplosion>(0x900, plugin),
+                       data->LookupForm<RE::BGSExplosion>(0x901, plugin),
+                       data->LookupForm<RE::BGSExplosion>(0x902, plugin) };
+        if (data->LookupForm<RE::BGSExplosion>(0x8C5, plugin) &&
+            std::find(companions.begin(), companions.end(), nullptr) != companions.end())
+            logger::warn("[桩柱] 缺少配套粉尘或冲击记录，请核对主插件与 ESP 版本");
     }
 
     bool Install()

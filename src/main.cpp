@@ -7,6 +7,7 @@
 #include "HookSkin.h"
 #include "PileLight.h"
 #include "PileFire.h"
+#include "PileImpact.h"
 #include "CastTiming.h"
 #include "CastSwitch.h"
 #include "HookPull.h"
@@ -67,6 +68,7 @@ namespace
             break;
         case SKSE::MessagingInterface::kDataLoaded:
             CheckDependencies();
+            PileImpact::OnDataLoaded();
             if (Settings::enabled) {
                 Carry::OnDataLoaded();
             }
