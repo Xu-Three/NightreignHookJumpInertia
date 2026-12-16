@@ -23,29 +23,36 @@ namespace CastSwitch
         std::atomic<std::uint64_t> epoch{};
         std::atomic<bool> airPile{};
 
-        // 只在玩家实际取得起手效果后暂缓切换视角。通知线程只投递请求，
-        // 已有帧回调负责操作玩家的切换键处理器。原本被禁用的输入不由本插件恢复。
+        RE::EffectSetting* pileMarker{};
+        RE::EffectSetting* cooldown{};
+
+        // 810 在点数不足时也可能发送分支通知。以当帧真实的 808 及未冷却为准，
+        // 拒绝输入不得覆盖前一招的模型、钩索或视角保护。
+        bool CanTakeOver(RE::PlayerCharacter* player)
+        {
+            auto* target = player ? player->AsMagicTarget() : nullptr;
+            return target && pileMarker && cooldown && target->HasMagicEffect(pileMarker) && !target->HasMagicEffect(cooldown);
+        }
+
+        // 事件只提交请求。帧回调只暂缓当下可用的切换键，不写已保存的控制状态。
         enum class View { none, hook, pile };
         std::atomic<View> requested{ View::none };
+        constexpr auto switchPOV = RE::ControlMap::UEFlag::kPOVSwitch;
         struct ViewHold
         {
-            RE::TogglePOVHandler* owner{};  // 仅验证身份，不持有、不跨帧解引用
+            RE::ControlMap* owner{};   // 只验证身份，访问时重新取当前对象
             View skill{};
             float elapsed{};
             bool attacking{};
         } hold;
 
-        RE::TogglePOVHandler* Handler()
-        {
-            auto* controls = RE::PlayerControls::GetSingleton();
-            return controls ? controls->togglePOVHandler : nullptr;
-        }
-
         void ReleaseView()
         {
             if (!hold.owner) return;
-            auto* handler = Handler();
-            if (handler && handler == hold.owner) handler->SetInputEventHandlingEnabled(true);
+            auto* map = RE::ControlMap::GetSingleton();
+            if (map && map == hold.owner && !map->IsPOVSwitchControlsEnabled()) {
+                map->ToggleControls(switchPOV, true, false);
+            }
             if (Settings::pileLog) logger::info("[视角] 交还{}切换键 {:.3f}s", hold.skill == View::hook ? "钩爪" : "桩柱", hold.elapsed);
             hold = {};
         }
@@ -64,7 +71,7 @@ namespace CastSwitch
             HookAim::Shot shot;
             if (!HookAim::Get(shot)) return false;
             const auto t = std::chrono::duration<float>(Clock::now() - shot.start).count();
-            return HookContact::Interrupted(shot.serial) || (shot.fired && t >= shot.back);
+            return HookContact::Interrupted(shot.serial) || (shot.fired && t >= shot.back && OpeningDelay() <= 0.f);
         }
 
         template<std::size_t N>
@@ -124,7 +131,7 @@ namespace CastSwitch
                 if (auto* tasks = SKSE::GetTaskInterface()) {
                     tasks->AddTask([ticket, kind]() {
                         auto* player = RE::PlayerCharacter::GetSingleton();
-                        if (!player || ticket != epoch.load()) return;
+                        if (!player || ticket != epoch.load() || (kind != 0 && !CanTakeOver(player))) return;
                         const auto count = kind == 0 ? Clear(player, pile) : Clear(player, hook);
                         if (!count) return;
                         if (kind != 0) {
@@ -160,16 +167,15 @@ namespace CastSwitch
         auto* ui = RE::UI::GetSingleton();
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* camera = RE::PlayerCamera::GetSingleton();
-        auto* handler = Handler();
-        if (!player || !ui || !handler || !camera || !camera->IsInThirdPerson() ||
-            ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || (hold.owner && hold.owner != handler)) return ReleaseView();
-        if (next == View::hook || next == View::pile) {
-            if (!hold.owner && !handler->IsInputEventHandlingEnabled()) return;
-            hold = { handler, next };
-            handler->SetInputEventHandlingEnabled(false);
-            if (Settings::pileLog) logger::info("[视角] 起手 {} 拔刀={} 终结={} 仍接受切换={}",
-                next == View::hook ? "钩爪" : "桩柱", player->IsWeaponDrawn(), player->IsInKillMove(),
-                handler->IsInputEventHandlingEnabled());
+        auto* map = RE::ControlMap::GetSingleton();
+        if (!player || !ui || !map || !camera || !camera->IsInThirdPerson() ||
+            ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || (hold.owner && hold.owner != map)) return ReleaseView();
+        if (next == View::hook || (next == View::pile && CanTakeOver(player))) {
+            if (!hold.owner && !map->IsPOVSwitchControlsEnabled()) return;
+            hold = { map, next };
+            if (map->IsPOVSwitchControlsEnabled()) map->ToggleControls(switchPOV, false, false);
+            if (Settings::pileLog) logger::info("[视角] 起手 {} 仍接受切换={}",
+                next == View::hook ? "钩爪" : "桩柱", map->IsPOVSwitchControlsEnabled());
         }
         if (!hold.owner || ui->GameIsPaused()) return;
         const float dt = RE::GetSecondsSinceLastFrame();
@@ -210,6 +216,8 @@ namespace CastSwitch
         auto* data = RE::TESDataHandler::GetSingleton();
         auto* holder = RE::ScriptEventSourceHolder::GetSingleton();
         if (!data || !holder) return;
+        pileMarker = data->LookupForm<RE::EffectSetting>(0x808, Settings::plugin);
+        cooldown = data->LookupForm<RE::EffectSetting>(0x8A0, Settings::plugin);
         Resolve(data, jump, { 0xB3A });
         Resolve(data, triggers, { Settings::markerID, 0x801, 0x802, 0x803 });
         Resolve(data, pile, { 0x808, 0x809, 0x80A, 0x80B, 0x817 });
