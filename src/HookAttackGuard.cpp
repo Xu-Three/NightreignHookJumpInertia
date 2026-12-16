@@ -28,6 +28,12 @@ namespace HookAttackGuard
         }
     }
 
+    void Reset()
+    {
+        g_jumpTick = 0;
+        g_landTick = 0;
+    }
+
     void OnGraphEvent(std::string_view a_tag)
     {
         if (a_tag == "BfcoJumpStop") {

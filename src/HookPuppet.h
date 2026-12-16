@@ -4,4 +4,6 @@
 namespace HookPuppet
 {
     void Install();
+    void Reset();
+    bool ReadLaunchPoint(RE::PlayerCharacter* player, std::uint32_t serial, RE::NiPoint3& out);
 }

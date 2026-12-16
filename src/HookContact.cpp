@@ -122,8 +122,12 @@ namespace HookContact
 
     void Reset()
     {
+        // 读档或换招在主线程撤销本发，晚帧不能再使用上一棵场景树的爪头。
+        frame = {};
+        sweep = {};
         std::lock_guard l(mutex);
         state = {};
+        changed = false;
     }
 
     void Begin(std::uint32_t serial)
@@ -228,9 +232,15 @@ namespace HookContact
     {
         // 追加时上一发可能刚开始回收。先让旧的序号结束自己的碰撞，再移交给新剪辑。
         // 晚到的解析任务不能撤掉已开播的新一发。别的动作接管后也不能向它发结束。
+        std::uint32_t previous;
+        {
+            std::lock_guard l(mutex);
+            previous = state.serial;
+        }
         if (sweep.live && sweep.serial != serial) CloseSweep();
+        // CloseSweep 可能同步触发新动作。只撤销调用前那一发。
         std::lock_guard l(mutex);
-        if (state.serial != serial) state = {};
+        if (state.serial == previous && previous != serial) state = {};
     }
 
     void CloseSweep()
@@ -246,7 +256,7 @@ namespace HookContact
         const auto f = std::exchange(frame, Frame{});
         if (!f.head && !sweep.live) return;
         const auto serial = f.head ? f.serial : sweep.serial;
-        // 读档会重用序号。即使新旧两发同号，也必须从去程重新开始。
+        // 同一发重新对齐开播时间时，也必须从去程重新开始。
         if (changed.exchange(false) || sweep.serial != serial) sweep = { serial };
         if (!Active(serial)) {
             sweep.live = false;

@@ -7,6 +7,7 @@
 
 namespace HookAttackGuard
 {
+    void Reset();
     void OnGraphEvent(std::string_view a_tag);  // 记录 BfcoJumpStop（BFCO 跳跃攻击进入的图事件）
     void OnLanding();                           // GroundHook 落地时记时间，保护「落地立刻再射」
     // 返回本发最终是否按空中处理；冲突时同帧发停止事件并输出 [攻击守卫] 诊断行。

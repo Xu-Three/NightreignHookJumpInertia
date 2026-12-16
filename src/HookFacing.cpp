@@ -10,7 +10,6 @@ namespace HookFacing
         using Clock = std::chrono::steady_clock;
 
         TDM_API::IVTDM2*   g_tdm = nullptr;
-        RE::EffectSetting* g_marker = nullptr;
         bool               g_held = false;          // 只在主线程读写
         Clock::time_point  g_since{};
         std::uint32_t      g_serial = 0;
@@ -42,27 +41,26 @@ namespace HookFacing
                     std::chrono::duration<float>(Clock::now() - g_since).count(), p ? (p->GetAngleZ() - g_yaw) * 57.29578f : 0.0f);
             }
         }
+    }
 
-        void Acquire()
-        {
-            auto* p = RE::PlayerCharacter::GetSingleton();
-            if (!g_tdm || !p || !Settings::lockFacing) {
-                return;
-            }
-            const bool already = g_held;   // 4.6.0：连发时 TDM 控制权只有一份，后发接管但不重置第一发的计时
-            const auto r = g_tdm->RequestYawControl(SKSE::GetPluginHandle(), 0.0f);
-            if (!already) {
-                g_since = Clock::now();
-                g_serial = HookAim::CurrentSerial();
-                g_yaw = p->GetAngleZ();
-            }
-            g_held = r == TDM_API::APIResult::OK || r == TDM_API::APIResult::AlreadyGiven;
-            if (Settings::hookLog) {
-                logger::info("[锁朝向 #{}] 请求 TDM 偏航控制：{}，朝向 {:.1f}°{}", g_serial, ResultName(r),
-                    g_yaw * 57.29578f, already ? "（沿用上一发计时，后发接管）" : "");
-            }
+    void Acquire(std::uint32_t serial)
+    {
+        auto* p = RE::PlayerCharacter::GetSingleton();
+        if (!g_tdm || !p || !Settings::lockFacing || !HookAim::IsPending(serial)) {
+            return;
         }
-
+        const bool already = g_held;   // 连发时 TDM 控制权只有一份，后发接管但不重置第一发的计时
+        const auto r = g_tdm->RequestYawControl(SKSE::GetPluginHandle(), 0.0f);
+        g_serial = serial;
+        if (!already) {
+            g_since = Clock::now();
+            g_yaw = p->GetAngleZ();
+        }
+        g_held = r == TDM_API::APIResult::OK || r == TDM_API::APIResult::AlreadyGiven;
+        if (Settings::hookLog) {
+            logger::info("[锁朝向 #{}] 请求 TDM 偏航控制：{}，朝向 {:.1f}°{}", g_serial, ResultName(r),
+                g_yaw * 57.29578f, already ? "（沿用上一发计时，后发接管）" : "");
+        }
     }
 
     void FaceYaw(float a_yaw)
@@ -76,78 +74,23 @@ namespace HookFacing
         }
     }
 
-    namespace
+    void OnGraphEvent(std::string_view tag)
     {
-        class ApplySink : public RE::BSTEventSink<RE::TESMagicEffectApplyEvent>
-        {
-        public:
-            static ApplySink* Get()
-            {
-                static ApplySink s;
-                return &s;
-            }
-
-            RE::BSEventNotifyControl ProcessEvent(const RE::TESMagicEffectApplyEvent* a_event,
-                RE::BSTEventSource<RE::TESMagicEffectApplyEvent>*) override
-            {
-                if (!a_event || !g_marker || a_event->magicEffect != g_marker->GetFormID()) {
-                    return RE::BSEventNotifyControl::kContinue;
-                }
-                auto* player = RE::PlayerCharacter::GetSingleton();
-                if (player && a_event->target.get() == player) {
-                    SKSE::GetTaskInterface()->AddTask([]() { Acquire(); });   // 事件可能在 Papyrus 线程，交给主线程
-                }
-                return RE::BSEventNotifyControl::kContinue;
-            }
-        };
-
-        class GraphSink : public RE::BSTEventSink<RE::BSAnimationGraphEvent>
-        {
-        public:
-            static GraphSink* Get()
-            {
-                static GraphSink s;
-                return &s;
-            }
-
-            RE::BSEventNotifyControl ProcessEvent(const RE::BSAnimationGraphEvent* a_event,
-                RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override
-            {
-                if (!a_event || !a_event->tag.c_str()) {
-                    return RE::BSEventNotifyControl::kContinue;
-                }
-                auto* player = RE::PlayerCharacter::GetSingleton();
-                if (!player || a_event->holder != player) {
-                    return RE::BSEventNotifyControl::kContinue;
-                }
-                const std::string_view tag = a_event->tag.c_str();
-                for (const auto& e : Settings::unlockEvents) {
-                    if (tag == e) {
-                        std::string why(tag);
-                        SKSE::GetTaskInterface()->AddTask([why]() { Release(why.c_str()); });
-                        break;
-                    }
-                }
-                return RE::BSEventNotifyControl::kContinue;
-            }
-        };
+        if (!g_tdm || !Settings::lockFacing) return;
+        const auto& events = Settings::unlockEvents;
+        if (std::find(events.begin(), events.end(), tag) == events.end()) return;
+        const auto serial = HookAim::CurrentSerial();
+        auto* tasks = SKSE::GetTaskInterface();
+        if (!serial || !tasks) return;
+        tasks->AddTask([serial, why = std::string(tag)]() {
+            if (g_serial == serial && HookAim::CurrentSerial() == serial) Release(why.c_str());
+        });
     }
 
     void OnPostLoad()
     {
         g_tdm = reinterpret_cast<TDM_API::IVTDM2*>(TDM_API::RequestPluginAPI(TDM_API::InterfaceVersion::V2));
         logger::info("[锁朝向] TDM 接口 V2：{}", g_tdm ? "已取得" : "取不到（未装 True Directional Movement？），钩爪射击不锁朝向");
-    }
-
-    void OnDataLoaded()
-    {
-        auto* dh = RE::TESDataHandler::GetSingleton();
-        g_marker = dh ? dh->LookupForm<RE::EffectSetting>(Settings::markerID, Settings::plugin) : nullptr;
-        if (g_marker && g_tdm) {
-            if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) {
-                holder->AddEventSink<RE::TESMagicEffectApplyEvent>(ApplySink::Get());
-            }
-        }
     }
 
     void YieldToPile()
@@ -158,9 +101,6 @@ namespace HookFacing
     void OnGameLoaded()
     {
         Release("读档");
-        if (auto* player = RE::PlayerCharacter::GetSingleton(); player && g_tdm) {
-            player->AddAnimationGraphEventSink(GraphSink::Get());
-        }
     }
 
     void Update()
@@ -174,8 +114,7 @@ namespace HookFacing
             return;
         }
         HookAim::Shot s;
-        // 4.6.0：连发时后发接管锁朝向，允许用新一发的时间轴释放（>= 而非 ==），不再把上一发的释放吞掉
-        if (HookAim::Get(s) && s.serial >= g_serial &&
+        if (HookAim::Get(s) && s.serial == g_serial &&
             std::chrono::duration<float>(Clock::now() - s.start).count() >= Settings::lockUntil) {
             Release("前冲结束");
         }

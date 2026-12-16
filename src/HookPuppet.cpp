@@ -35,6 +35,8 @@ namespace HookPuppet
             std::uint32_t serial = 0;
             HookAim::Clock::time_point start{};
             bool launched = false, done = false, logged = false;
+            RE::NiPoint3 lastLaunch{};
+            bool hasLaunch{};
             float peak = 0;
             HookAim::Shot traj;
             HookRope::State pose;
@@ -84,6 +86,8 @@ namespace HookPuppet
             Put(a_obj, w);
         }
 
+        bool Digit(char ch) { return ch >= '0' && ch <= '9'; }
+
         Refs Collect(RE::NiAVObject* a_root)
         {
             Refs r;
@@ -96,7 +100,7 @@ namespace HookPuppet
                     Puppet pp{};
                     pp.head = a_obj;
                     r.puppets.push_back(pp);
-                } else if (n.size() == 11 && n.starts_with("NWS_PRope") && std::isdigit(n[9]) && std::isdigit(n[10])) {
+                } else if (n.size() == 11 && n.starts_with("NWS_PRope") && Digit(n[9]) && Digit(n[10])) {
                     const int k = (n[9] - '0') * 10 + (n[10] - '0');
                     if (k < kSegments && !r.puppets.empty()) {
                         r.puppets.back().segs[k] = a_obj;   // 同一实例里钩索节紧跟在钩爪头之后（hook_nodes.add_puppet 的顺序）
@@ -108,7 +112,7 @@ namespace HookPuppet
                 } else if (n == "NWS_HookHeadRest") {
                     r.headRest.push_back(a_obj);
                 } else if (n.size() == 14 && n.starts_with("NWS_DockRope") &&
-                           std::isdigit(n[12]) && std::isdigit(n[13])) {
+                           Digit(n[12]) && Digit(n[13])) {
                     const int i = (n[12]-'0')*10 + n[13]-'0';
                     if (i < HookRope::shortCount) r.docks.push_back(a_obj);
                 }
@@ -159,23 +163,6 @@ namespace HookPuppet
             }
         }
 
-        // 先读真实出膛点，再让 Tick 发布轨迹，最后重新取节点。Tick 可能驱散并替换机械特效。
-        void Prepare()
-        {
-            HookAim::Shot shot;
-            if (!Settings::hookPuppet || !HookAim::Get(shot) || shot.fired) return;
-            auto* player = RE::PlayerCharacter::GetSingleton();
-            auto* tree = player ? player->Get3D(false) : nullptr;
-            if (!tree) return;
-            // 起手只需要最新的出绳口。Tick 可能替换整套模型，不能把旧节点带入 Compute。
-            RE::NiAVObject* launch = nullptr;
-            RE::BSVisit::TraverseScenegraphObjects(tree, [&](RE::NiAVObject* obj) {
-                if (obj->name.c_str() && std::string_view(obj->name.c_str()) == "NWS_LaunchPt") launch = obj;
-                return RE::BSVisit::BSVisitControl::kContinue;
-            });
-            if (launch) HookAim::SetLaunchPoint(shot.serial, launch->world.translate);
-        }
-
         void Compute()
         {
             g_writes.clear();
@@ -204,6 +191,11 @@ namespace HookPuppet
             auto* tree = player ? player->Get3D(false) : nullptr;
             if (!tree) return;
             auto r = Collect(tree);
+            // 起手阶段复用绘制本来就要做的收集，跨帧只保留坐标。
+            if (!s.fired && r.launch) {
+                g_track.lastLaunch = r.launch->world.translate;
+                g_track.hasLaunch = true;
+            }
             // 跳跃的 back 是旧双模型的交接时刻，之后还有 150 ms 卷绳；普通版 back 已含收纳。
             const float finish = s.back + (s.jumpVisual ? 0.15f : 0.0f);
             if (t >= finish + 0.055f || t > 4.0f) {
@@ -352,7 +344,6 @@ namespace HookPuppet
             {
                 func();
                 HookFacing::Update();   // 3.9.2：锁朝向到时释放
-                Prepare();
                 HookAim::Tick();        // 4.6.0：出膛回调与平滑牵引独立于木偶实例
                 HookSkin::Begin();
                 Compute();
@@ -378,6 +369,32 @@ namespace HookPuppet
         bool IsCall(std::uintptr_t a_addr) { return *reinterpret_cast<const std::uint8_t*>(a_addr) == 0xE8; }
     }
 
+    void Reset()
+    {
+        g_writes.clear();
+        g_track = {};
+    }
+
+    bool ReadLaunchPoint(RE::PlayerCharacter* player, std::uint32_t serial, RE::NiPoint3& out)
+    {
+        if (!Settings::hookPuppet) return false;
+        // 仅在确定出膛的那一帧找最新发射器。后续特效可能替换整棵树，绝不跨 Tick 借用节点。
+        if (auto* tree = player->Get3D(false)) {
+            bool found = false;
+            RE::BSVisit::TraverseScenegraphObjects(tree, [&](RE::NiAVObject* obj) {
+                if (obj->name.c_str() && std::string_view(obj->name.c_str()) == "NWS_LaunchPt") {
+                    out = obj->world.translate;
+                    found = true;
+                }
+                return RE::BSVisit::BSVisitControl::kContinue;
+            });
+            if (found) return true;
+        }
+        if (serial != g_track.serial || !g_track.hasLaunch) return false;
+        out = g_track.lastLaunch;
+        return true;
+    }
+
     void Install()
     {
         const REL::Relocation<std::uintptr_t> mainUpdate{ REL::VariantID(35565, 36564, 0x5BAB10) };
@@ -388,7 +405,7 @@ namespace HookPuppet
             return;
         }
         const bool curves = HookRope::Load("Data\\SKSE\\Plugins\\NightreignWylderSkills.rope");
-        logger::info("[钩索] 4.19.1 绳腹惯性 {:.2f}，{}", Settings::ropeInertia, curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
+        logger::info("[钩索] 绳腹惯性 {:.2f}，{}", Settings::ropeInertia, curves ? "源曲线已载入" : "数据缺失或损坏，使用直线回收");
         auto& trampoline = SKSE::GetTrampoline();
         FrameHook::func = trampoline.write_call<5>(frame, FrameHook::thunk);
         LateHook::func = trampoline.write_call<5>(late, LateHook::thunk);

@@ -1,7 +1,5 @@
 name: build
 
-# 云端编译 SKSE 插件（本地没有 C++ 工具链）。结果写回 ci-results 分支：
-#   status.txt（success / failure + 提交号）、build.log（构建日志末尾）、NightreignWylderSkills.dll / .pdb（成功时）
 on:
   push:
     branches: [main]
@@ -10,58 +8,118 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: wylder-main
+  cancel-in-progress: false
+
 env:
   COMMONLIB_REPO: https://github.com/alandtse/CommonLibVR
-  COMMONLIB_COMMIT: 8c4025b01fac2bea1bbe73a3a9da7b4fde338343   # 同 Attack Animation Fling Fix NG 0.1.8
+  COMMONLIB_COMMIT: 8c4025b01fac2bea1bbe73a3a9da7b4fde338343
+  XMAKE_VERSION: 3.1.3
+  OUTPUT: build/windows/x64/releasedbg
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: CommonLibSSE-NG
-        shell: bash
-        run: |
-          git clone --filter=blob:none "$COMMONLIB_REPO" lib/commonlibsse-ng
-          git -C lib/commonlibsse-ng checkout "$COMMONLIB_COMMIT"
-          git -C lib/commonlibsse-ng submodule update --init --recursive
-
-      - uses: xmake-io/github-action-setup-xmake@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          xmake-version: latest
+          persist-credentials: false
 
-      # 0.1.0 首次构建失败：在 bash 里运行 xmake 会把平台识别成 msys，directxmath / directxtk 不支持 → 用 cmd、明确指定 windows / x64
-      - name: Build
-        id: build
+      - name: 检查版本、配置、钩爪轨迹与位移
         shell: cmd
-        continue-on-error: true
         run: |
-          xmake f -y -p windows -a x64 -m releasedbg --skyrim_vr=n > build.log 2>&1 || (type build.log & exit /b 1)
-          xmake -y -v >> build.log 2>&1 || (type build.log & exit /b 1)
+          python -B -X utf8 tests/check.py > build.log 2>&1 || (type build.log & exit /b 1)
+          call tests\run.cmd >> build.log 2>&1 || (type build.log & exit /b 1)
           type build.log
 
-      - name: Publish results to ci-results branch
-        if: always()
+      - name: 取固定版本的 CommonLibSSE-NG
         shell: bash
         run: |
-          mkdir -p out
-          tail -c 60000 build.log > out/build.log || echo "no log" > out/build.log
-          dll=$(find build -name NightreignWylderSkills.dll 2>/dev/null | head -1 || true)
-          pdb=$(find build -name NightreignWylderSkills.pdb 2>/dev/null | head -1 || true)
-          if [ "${{ steps.build.outcome }}" = "success" ] && [ -n "$dll" ]; then
-            cp "$dll" out/; [ -n "$pdb" ] && cp "$pdb" out/
-            echo "success ${GITHUB_SHA}" > out/status.txt
+          git clone --no-checkout --filter=blob:none "$COMMONLIB_REPO" lib/commonlibsse-ng
+          git -C lib/commonlibsse-ng checkout --detach "$COMMONLIB_COMMIT"
+          git -C lib/commonlibsse-ng submodule update --init --recursive
+
+      - uses: xmake-io/github-action-setup-xmake@3a1a5dddfc7fa625d9a698738334bf55655a861a # v1
+        with:
+          xmake-version: ${{ env.XMAKE_VERSION }}
+
+      - name: 确认依赖库的构建条件
+        id: deps
+        shell: bash
+        run: |
+          # 主插件升版不改变依赖库。镜像、依赖、工具或编译参数变化时重建。
+          digest=$( { cat .github/workflows/build.yml; sed '/^set_version(/d' xmake.lua; } | sha256sum | cut -d' ' -f1)
+          echo "key=commonlib-${ImageVersion:?}-$COMMONLIB_COMMIT-$XMAKE_VERSION-$digest" >> "$GITHUB_OUTPUT"
+
+      - name: 只缓存第三方静态库及配套编译符号
+        id: library
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: build/commonlib-cache
+          key: ${{ steps.deps.outputs.key }}
+
+      - name: 核对缓存完整性
+        if: steps.library.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          if (cd build/commonlib-cache && test -s commonlibsse-ng.lib && test -s commonlibsse-ng.pdb && sha256sum -c checksums); then
+            echo "WYLDER_REUSE_COMMONLIB=1" >> "$GITHUB_ENV"
           else
-            echo "failure ${GITHUB_SHA}" > out/status.txt
+            echo "::warning::缓存不完整，本次从源码编译依赖库"
           fi
+
+      - name: 从当前提交编译主插件
+        id: build
+        shell: cmd
+        run: |
+          xmake f -y -p windows -a x64 -m releasedbg --skyrim_vr=n >> build.log 2>&1 || (type build.log & exit /b 1)
+          xmake -y -v >> build.log 2>&1 || (type build.log & exit /b 1)
+          type build.log
+          if not exist "%OUTPUT%/NightreignWylderSkills.dll" exit /b 1
+
+      - name: 准备下次使用的依赖库
+        if: steps.library.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if [[ -s "$OUTPUT/commonlibsse-ng.lib" && -s "$OUTPUT/commonlibsse-ng.pdb" ]]; then
+            mkdir -p build/commonlib-cache
+            cp "$OUTPUT"/commonlibsse-ng.{lib,pdb} build/commonlib-cache/
+            (cd build/commonlib-cache && sha256sum commonlibsse-ng.{lib,pdb} > checksums)
+          fi
+
+      - name: 核对提交并回写 ci-results
+        if: always() && !cancelled()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_OK: ${{ steps.build.outcome == 'success' && job.status == 'success' }}
+        run: |
+          set -euo pipefail
+          remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          refs=$(git ls-remote "$remote" refs/heads/main refs/heads/ci-results)
+          head=$(awk '$2=="refs/heads/main" {print $1}' <<< "$refs")
+          last=$(awk '$2=="refs/heads/ci-results" {print $1}' <<< "$refs")
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "main 已前进，跳过旧提交的回写"
+            exit 0
+          fi
+          mkdir out
+          tail -c 60000 build.log > out/build.log || echo "no log" > out/build.log
+          plugin="$OUTPUT/NightreignWylderSkills"
+          status=failure
+          if [[ "$BUILD_OK" == true && -s "$plugin.dll" ]]; then
+            cp "$plugin.dll" out/
+            if [[ -s "$plugin.pdb" ]]; then cp "$plugin.pdb" out/; fi
+            status=success
+          fi
+          echo "$status $GITHUB_SHA" > out/status.txt
           cd out
-          git init -q
-          git config user.name "ci"
-          git config user.email "ci@users.noreply.github.com"
-          git checkout -q -b ci-results
-          git add -A
-          git commit -q -m "build ${GITHUB_SHA}"
-          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" ci-results
+          git init -q -b ci-results
+          git add -- .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "build $GITHUB_SHA"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push \
+            --force-with-lease="refs/heads/ci-results:$last" "$remote" HEAD:refs/heads/ci-results
           cat status.txt
-          grep -q success status.txt
+          test "$status" = success

@@ -13,41 +13,58 @@ namespace Settings
             return buf;
         }
 
-        float Float(const char* a_section, const char* a_key, float a_def)
+        // 原生配置允许行末注释。只接受完整的有限数字，避免非法值传播进物理计算。
+        std::string Scalar(const char* section, const char* key)
         {
-            const auto s = Str(a_section, a_key, "");
-            if (s.empty()) {
-                return a_def;
-            }
-            try {
-                return std::stof(s);
-            } catch (...) {
-                return a_def;
-            }
+            auto s = Str(section, key, "");
+            if (auto p = s.find_first_of(";#"); p != std::string::npos) s.resize(p);
+            const auto first = s.find_first_not_of(" \t");
+            if (first == std::string::npos) return {};
+            return s.substr(first, s.find_last_not_of(" \t") - first + 1);
         }
 
-        bool Bool(const char* a_section, const char* a_key, bool a_def)
+        float Float(const char* section, const char* key, float fallback)
         {
-            const auto s = Str(a_section, a_key, a_def ? "1" : "0");
-            return !(s == "0" || s == "false" || s == "False");
+            const auto s = Scalar(section, key);
+            if (s.empty()) return fallback;
+            try {
+                std::size_t used{};
+                const auto value = std::stof(s, &used);
+                if (used == s.size() && std::isfinite(value)) return value;
+            } catch (const std::exception&) {}
+            return fallback;
         }
 
-        RE::FormID Hex(const char* a_section, const char* a_key, RE::FormID a_def)
+        int Steps(const char* section, const char* key, int fallback)
         {
-            const auto s = Str(a_section, a_key, "");
-            if (s.empty()) {
-                return a_def;
-            }
+            const auto n = Float(section, key, static_cast<float>(fallback));
+            return static_cast<int>(std::clamp(n, 1.f, 8.f));
+        }
+
+        bool Bool(const char* section, const char* key, bool fallback)
+        {
+            auto s = Scalar(section, key);
+            for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (s == "1" || s == "true" || s == "on" || s == "yes") return true;
+            if (s == "0" || s == "false" || s == "off" || s == "no") return false;
+            return fallback;
+        }
+
+        RE::FormID Hex(const char* section, const char* key, RE::FormID fallback)
+        {
+            const auto s = Scalar(section, key);
+            if (s.empty() || s.front() == '-') return fallback;
             try {
-                return static_cast<RE::FormID>(std::stoul(s, nullptr, 16));
-            } catch (...) {
-                return a_def;
-            }
+                std::size_t used{};
+                const auto value = std::stoul(s, &used, 16);
+                if (used == s.size()) return static_cast<RE::FormID>(value);
+            } catch (const std::exception&) {}
+            return fallback;
         }
 
         std::vector<std::string> List(const char* a_section, const char* a_key, const std::vector<std::string>& a_def)
         {
-            const auto s = Str(a_section, a_key, "");
+            const auto s = Scalar(a_section, a_key);
             if (s.empty()) {
                 return a_def;
             }
@@ -59,7 +76,7 @@ namespace Settings
                         out.push_back(cur);
                     }
                     cur.clear();
-                } else if (c != ' ') {
+                } else if (c != ' ' && c != '\t') {
                     cur += c;
                 }
             }
@@ -92,21 +109,7 @@ namespace Settings
             blastBackDecay = (std::max)(Float(S, "fBlastBackDecay", blastBackDecay), 0.05f);
             blastBackKeep = Float(S, "fBlastBackKeep", blastBackKeep);
             blastMaxTime = Float(S, "fBlastMaxTime", blastMaxTime);
-            const auto ends = Str(S, "sEndEvents", "");
-            if (!ends.empty()) {
-                endEvents.clear();
-                std::string cur;
-                for (char c : ends + ",") {
-                    if (c == ',') {
-                        if (!cur.empty()) {
-                            endEvents.push_back(cur);
-                        }
-                        cur.clear();
-                    } else if (c != ' ') {
-                        cur += c;
-                    }
-                }
-            }
+            endEvents = List(S, "sEndEvents", endEvents);
             logger::info("[惯性] 启用 {}，空中标记 {:X}，保持 {:.2f} s，交接 {:.2f} s，最低速度 {:.0f}，空中打桩爆炸 {}", enabled, airMarkID,
                 holdTime, carryTime, minSpeed, pileBlast);
         }
@@ -115,7 +118,7 @@ namespace Settings
         {
             constexpr auto S = "Hook";
             const float strength = Float(S, "fRopeInertia", 1.0f);
-            ropeInertia = std::isfinite(strength) ? std::clamp(strength, 0.0f, 1.5f) : 1.0f;
+            ropeInertia = std::clamp(strength, 0.0f, 1.5f);
             hookSkin = Bool(S, "bContinuousRope", hookSkin);
             hookPuppet = Bool(S, "bPuppet", hookPuppet);
             markerID = Hex(S, "sMarkerFormID", markerID);
@@ -129,14 +132,14 @@ namespace Settings
             aimRange = (std::max)(Float(S, "fAimRange", aimRange), 200.0f);
             aimTurn = Bool(S, "bAimTurn", aimTurn);
             speed = (std::max)(Float(S, "fSpeed", speed), 500.0f);
-            range = Float(S, "fRange", range);
+            range = (std::max)(Float(S, "fRange", range), 1.f);
             dropGravity = Float(S, "fDropGravity", dropGravity);
             dropKeep = Float(S, "fDropKeep", dropKeep);
             dropDecay = (std::max)(Float(S, "fDropDecay", dropDecay), 0.01f);
             maxDropTime = Float(S, "fMaxDropTime", maxDropTime);
             forceDrop = Bool(S, "bForceDrop", forceDrop);
             dropStepTime = (std::max)(Float(S, "fDropStepTime", dropStepTime), 0.02f);
-            dropSteps = std::clamp(static_cast<int>(Float(S, "iDropSteps", static_cast<float>(dropSteps))), 1, 8);
+            dropSteps = Steps(S, "iDropSteps", dropSteps);
             dropMaxFall = (std::max)(Float(S, "fDropMaxFall", dropMaxFall), 50.0f);
             maxAimPitch = std::clamp(Float(S, "fMaxAimPitch", maxAimPitch), 5.0f, 80.0f);
             targetPull = Bool(S, "bTargetPull", targetPull);
@@ -165,7 +168,6 @@ namespace Settings
             lockUntil = Float(S, "fLockUntil", lockUntil);
             lockMax = Float(S, "fLockMax", lockMax);
             unlockEvents = List(S, "sUnlockEvents", unlockEvents);
-            // 4.0.0：插件拉拽原型
             pullEnabled = Bool(S, "bPull", pullEnabled);
             pullStart = (std::max)(Float(S, "fPullStart", pullStart), 0.0f);
             pullEnd = (std::max)(Float(S, "fPullEnd", pullEnd), pullStart + 0.05f);
@@ -196,7 +198,6 @@ namespace Settings
             attackGuardStop = Str(S, "sAttackGuardStop", attackGuardStop);
             // 4.12.0 空中命中实体自动派生钩爪跳
             airJumpDerive = Bool(S, "bAirJumpDerive", airJumpDerive);
-            jumpDeriveRelease = Bool(S, "bJumpDeriveRelease", jumpDeriveRelease);
             jumpDeriveDirection = Bool(S, "bJumpDeriveDirection", jumpDeriveDirection);
             jumpDeriveArt = Bool(S, "bJumpDeriveArt", jumpDeriveArt);
             // 4.8.0 空中施放诊断 / 4.8.1 命中判定模式
@@ -204,8 +205,8 @@ namespace Settings
             airFlatAim = Bool(S, "bAirFlatAim", airFlatAim);
             // 4.10.9 A+B：空中多点向下探测参数（地面参数不变）
             airDownProbe = Bool(S, "bAirDownProbe", airDownProbe);
-            airDropStart = std::clamp(Float(S, "fAirDropStart", airDropStart), 200.0f, range);
-            airProbeSteps = std::clamp(static_cast<int>(Float(S, "iAirProbeSteps", static_cast<float>(airProbeSteps))), 1, 8);
+            airDropStart = std::clamp(Float(S, "fAirDropStart", airDropStart), (std::min)(200.f, range), range);
+            airProbeSteps = Steps(S, "iAirProbeSteps", airProbeSteps);
             airDropMaxFall = (std::max)(Float(S, "fAirDropMaxFall", airDropMaxFall), dropMaxFall);
             airDownProbeRange = std::clamp(Float(S, "fAirDownProbeRange", airDownProbeRange), 500.0f, 4000.0f);
             logger::info("[钩爪] 空中施放诊断 {}，命中判定 {}", airDiag ? "开" : "关",
@@ -226,8 +227,6 @@ namespace Settings
                 attackGuard ? "开" : "关", attackGuardTime, attackGuardStop.c_str(), attackGuardLanding);
             logger::info("[钩爪] 空中命中派生钩爪跳 {}（接触实体时发 NWS_HookAirJumpGo，沿朝向惯性交接）",
                 airJumpDerive ? "开" : "关");
-            logger::info("[钩爪] 派生时视觉松钩提前 {}（改 Shot::release/back，0 = 原 {:.2f} s）",
-                jumpDeriveRelease ? "开" : "关", pullRelease);
             logger::info("[钩爪] 派生交接方向对齐钩点 {}（0 = 玩家朝向；速度曲线与 {:.2f} s 时长不变）",
                 jumpDeriveDirection ? "开" : "关", jumpHandoffTime);
             logger::info("[钩爪] 派生钩爪跳专用机械序列 {}（施放帧起播，松钩 +{:.2f} s / 交接 +{:.2f} s）",
@@ -250,8 +249,8 @@ namespace Settings
         pileLog = Bool(section, "bLog", false);
         const float intensity = Float(section, "fIntensity", 1.15f);
         const float radius = Float(section, "fRadiusScale", 1.0f);
-        pileIntensity = std::isfinite(intensity) ? std::clamp(intensity, 0.0f, 3.0f) : 1.15f;
-        pileRadiusScale = std::isfinite(radius) ? std::clamp(radius, 0.25f, 2.0f) : 1.0f;
+        pileIntensity = std::clamp(intensity, 0.0f, 3.0f);
+        pileRadiusScale = std::clamp(radius, 0.25f, 2.0f);
         logger::info("[红温灯] 启用 {}，亮度 {:.2f}，半径倍率 {:.2f}", pileLight, pileIntensity, pileRadiusScale);
     }
 }
