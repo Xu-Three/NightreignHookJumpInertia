@@ -52,27 +52,35 @@ namespace PileOrigin
             }
         };
 
-        // 贴墙向下击发时，沿斜射线退回的符文可能停在角色腰间，直到再次靠近才爆。
-        // 沿墙水平挪开，保留取好的高度和离墙距离。先试桩口一侧，转角处再试另一侧。
+        // 近墙向下击发时，沿斜射线退回会把桩口抬到腰间。只横移仍可能留下延迟触发的符文。
+        // 从原动作的高度和水平伸距选点，确认到墙面、墙角及地面都有空间。只施法一次。
         Point BesideWall(const Surface& scene, Point chest, Point start, Point end, Point wall)
         {
-            Point side{ wall.y, -wall.x, 0.f };
-            const float len = side.Length();
+            Point outward{ wall.x, wall.y, 0.f };
+            const float len = outward.Length();
             if (len < .01f) return end;
-            side = side * (1.f / len);
-            const auto offset = [&](Point p) { return (p.x - chest.x) * side.x + (p.y - chest.y) * side.y; };
-            const float first = offset(start) < 0.f ? -34.f : 34.f;
-            for (float width : { first, -first }) {
-                const auto candidate = end + side * (width - offset(end));
-                const auto ray = candidate - chest;
+            outward = outward * (1.f / len);
+            const Point base{ chest.x, chest.y, start.z };
+            const auto arm = start - base;
+            const float reach = std::clamp(arm.Length(), 32.f, 60.f);
+            Point side{ outward.y, -outward.x, 0.f };
+            if (arm.x * side.x + arm.y * side.y < 0.f) side = side * -1.f;
+            // 优先沿墙。正对斜面时，向外转过一个角度让开墙体。两侧都被挡住才退到身后。
+            for (const auto& direction : { side, side * -1.f, side * .8f + outward * .6f,
+                                           side * -.8f + outward * .6f, outward }) {
+                auto candidate = base + direction * reach;
                 Point hit, normal;
-                // 给侧面的墙角留出余量，不跨过斜木构，也不让符文埋入地面。
+                const Point above{ candidate.x, candidate.y, start.z + 84.f };
+                const Point below{ candidate.x, candidate.y, start.z - 26.f };
+                if (scene.Probe(above, below, hit, normal)) {
+                    if (normal.z <= .52f || hit.z > chest.z - chestHeight + 18.f) continue;
+                    candidate.z = (std::max)(candidate.z, hit.z + 16.f);
+                }
+                const auto ray = candidate - chest;
                 if (scene.Probe(chest, candidate + ray * (10.f / ray.Length()), hit, normal)) continue;
-                const float below = (std::min)(candidate.z - 16.f, chest.z - chestHeight + 18.f);
-                if (scene.Probe(candidate, { candidate.x, candidate.y, below }, hit, normal)) continue;
+                if (scene.Probe(candidate, candidate - outward * 36.f, hit, normal)) continue;
                 return candidate;
             }
-            // 两侧封死时退回原射线的起点，不穿墙，不补发。
             return chest;
         }
 
@@ -105,7 +113,7 @@ namespace PileOrigin
                 normal.z > .52f && end.z < hit.z + 16.f && hit.z < foot.z + 64.f) {
                 end.z = hit.z + 16.f;
             }
-            if (blocked && start.z < foot.z + 16.f && end.z < chest.z &&
+            if (blocked && start.z < foot.z + 16.f && end.z <= chest.z &&
                 Point{ end.x - foot.x, end.y - foot.y, 0.f }.Length() < 28.f) {
                 return BesideWall(scene, chest, start, end, wall);
             }
