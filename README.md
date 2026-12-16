@@ -34,7 +34,7 @@
 [工作流](.github/workflows/build.yml) 在 `main` 推送或手动触发时运行。使用 Windows x64、MSVC、xmake 和固定提交的 [CommonLibSSE-NG](https://github.com/alandtse/CommonLibVR/tree/8c4025b01fac2bea1bbe73a3a9da7b4fde338343)。可复用经校验的第三方静态库及配套符号，主插件始终从当前源码编译。
 
 1. [配置检查](tests/check.py) 对照版本文件、构建版本、日志版本、INI 与 [Settings](src/Settings.cpp) 的实际读取项。
-2. [离线回归](tests/regression.cpp) 编译插件的轨迹、选点、配置、施放与位移代码，以模拟相机、地面和配置输入检查边界条件。游戏动画、碰撞回执、帧率及手感仍需实机验证。
+2. [离线回归](tests/regression.cpp) 编译插件的轨迹、选点、配置、施放与位移代码，以模拟相机、地面和配置输入检查边界条件。[场景测试](tests/test_scene.cpp) 复核发射器选择、收绳与模型切换。[接触测试](tests/test_contact.cpp) 重放去程、回程、连发和中断。[惯性测试](tests/test_velocity.cpp) 固定时钟，检查保持、交接、取消和超时。模拟测试不加载游戏，实际动画、物理回执、帧率及手感仍需实机验证。
 3. 工作流自动覆盖公开的 [ci-results 分支](https://github.com/Xu-Three/NightreignHookJumpInertia/tree/ci-results)。`status.txt` 的首项为 `success` 或 `failure`，第二项为完整源码提交号。`build.log` 保留日志末尾至多 60,000 字节。仅成功时包含主 DLL 及可用的 PDB。核对成功状态和目标提交号后再取件。构建成功不代表已正式发布或安装。
 
 公开提交仅包含插件源码、构建与回归检查、配置样例和说明。请勿提交凭据、私人配置、游戏资源、存档、实机日志或录制文件。

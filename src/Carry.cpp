@@ -21,23 +21,32 @@ namespace Carry
             std::uint32_t     serial = 0;
         };
         State g_state;
+        // 动作事件可能与物理步并发。冲量与钩爪跳共享诊断序号，不共享运动状态。
+        std::atomic<std::uint32_t> g_sequence{};
 
         float Seconds(Clock::time_point a_from) { return std::chrono::duration<float>(Clock::now() - a_from).count(); }
 
         void Get(const RE::hkVector4& a_v, float (&a_out)[4]) { _mm_storeu_ps(a_out, a_v.quad); }
 
-        void End(const char* a_why)
+        void EndLocked(const char* a_why)
         {
             if (g_state.active.exchange(false) && Settings::debugLog) {
-                std::lock_guard l(g_state.lock);
                 logger::info("#{} 结束：{}（出招后 {:.2f} s）", g_state.serial, a_why, Seconds(g_state.start));
             }
         }
 
+        void End(const char* reason)
+        {
+            if (!g_state.active.load(std::memory_order_relaxed)) return;
+            std::lock_guard l(g_state.lock);
+            EndLocked(reason);
+        }
+
         void Begin(RE::PlayerCharacter* a_player)
         {
-            auto* cc = a_player->GetCharController();
-            if (!cc || !g_airMark || !a_player->AsMagicTarget()->HasMagicEffect(g_airMark)) {
+            auto* cc = a_player ? a_player->GetCharController() : nullptr;
+            auto* effects = a_player ? a_player->AsMagicTarget() : nullptr;
+            if (!cc || !effects || !g_airMark || !effects->HasMagicEffect(g_airMark)) {
                 return;
             }
             RE::hkVector4 v;
@@ -46,13 +55,14 @@ namespace Carry
             Get(v, f);
             const float h = std::sqrt(f[0] * f[0] + f[1] * f[1]) * kHavokToUnits;
             std::lock_guard l(g_state.lock);
-            ++g_state.serial;
+            const auto serial = ++g_sequence;
             if (h < Settings::minSpeed) {
                 if (Settings::debugLog) {
-                    logger::info("#{} 出招时水平速度 {:.0f} < {:.0f}，不处理", g_state.serial, h, Settings::minSpeed);
+                    logger::info("#{} 出招时水平速度 {:.0f} < {:.0f}，不处理", serial, h, Settings::minSpeed);
                 }
                 return;
             }
+            g_state.serial = serial;
             g_state.vx = f[0];
             g_state.vy = f[1];
             g_state.maxUp = (std::max)(f[2], 0.0f);
@@ -68,25 +78,14 @@ namespace Carry
         // 原版空中状态算完本步速度之后调用（物理线程）
         void Apply(RE::bhkCharacterController* a_cc)
         {
-            if (!g_state.active.load(std::memory_order_relaxed)) {
-                return;
-            }
-            auto* player = RE::PlayerCharacter::GetSingleton();
-            if (!player || player->GetCharController() != a_cc) {
-                return;
-            }
-            float vx, vy, maxUp, t;
-            int   logged;
-            {
-                std::lock_guard l(g_state.lock);
-                vx = g_state.vx;
-                vy = g_state.vy;
-                maxUp = g_state.maxUp;
-                t = Seconds(g_state.start);
-                logged = g_state.logged;
-            }
+            // 调用者已经核对玩家控制器。状态读取、速度写回与本次结束判定不能跨发。
+            if (!a_cc || !g_state.active.load(std::memory_order_relaxed)) return;
+            std::lock_guard l(g_state.lock);
+            if (!g_state.active) return;
+            const float vx = g_state.vx, vy = g_state.vy, maxUp = g_state.maxUp;
+            const float t = Seconds(g_state.start);
             if (t >= Settings::carryTime) {
-                End("交接完成");
+                EndLocked("交接完成");
                 return;
             }
             float w = 0.0f;
@@ -104,11 +103,9 @@ namespace Carry
             }
             a_cc->outVelocity.quad = _mm_setr_ps(o[0], o[1], o[2], o[3]);
             static constexpr float kMarks[] = { 0.1f, 0.3f, 0.6f };
+            const int logged = g_state.logged;
             if (Settings::debugLog && logged < 3 && t >= kMarks[logged]) {
-                {
-                    std::lock_guard l(g_state.lock);
-                    ++g_state.logged;
-                }
+                ++g_state.logged;
                 logger::info("#{} {:.2f} s：原版水平 {:.0f} → 写入 {:.0f} 单位/s（混合 {:.2f}），竖直 {:.0f}", g_state.serial, t,
                     std::sqrt(ox * ox + oy * oy) * kHavokToUnits, std::sqrt(o[0] * o[0] + o[1] * o[1]) * kHavokToUnits, w,
                     o[2] * kHavokToUnits);
@@ -122,7 +119,7 @@ namespace Carry
             {
                 func(a_this, a_cc);
                 auto* player = RE::PlayerCharacter::GetSingleton();
-                if (!player || player->GetCharController() != a_cc) {
+                if (!a_cc || !player || player->GetCharController() != a_cc) {
                     return;
                 }
                 if (Blast::Apply(a_cc)) {   // 0.2.0：空中打桩爆炸冲量优先，期间不做钩爪跳惯性
@@ -155,11 +152,11 @@ namespace Carry
                 }
                 const std::string_view tag = a_event->tag.c_str() ? a_event->tag.c_str() : "";
                 if (Settings::pileBlast && !Settings::blastEvent.empty() && tag == Settings::blastEvent) {
-                    Blast::Begin(player, ++g_state.serial, 0.0f);   // 0.2.1：剪辑 0.667 s 的 NWS_PileBlast（爆炸上冲开始）
+                    Blast::Begin(player, ++g_sequence, 0.0f);   // 0.2.1：剪辑 0.667 s 的 NWS_PileBlast（爆炸上冲开始）
                 } else if (tag == "PIE"sv && Settings::pileBlast) {
                     const std::string_view pay = a_event->payload.c_str() ? a_event->payload.c_str() : "";
                     if (pay == Settings::blastPayload && !Blast::Active()) {   // 0.2.0 的触发方式（实测收不到），保留作兜底
-                        Blast::Begin(player, ++g_state.serial, Settings::blastLead);
+                        Blast::Begin(player, ++g_sequence, Settings::blastLead);
                     }
                 } else if (tag == "BfcoJumpStop"sv && !Blast::Active()) {
                     Begin(player);
@@ -206,7 +203,7 @@ namespace Carry
 
     void OnGameLoaded()
     {
-        g_state.active = false;
+        End("读档");
         Blast::End("读档");
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             player->AddAnimationGraphEventSink(GraphSink::Get());

@@ -1,11 +1,8 @@
 #pragma once
 // 仅用于离线测试。只替代引擎边界，路径、选点、位移、序号和配置使用插件原代码。
-#include <algorithm>
-#include <array>
+#include "geometry_stub.h"
 #include <chrono>
-#include <cmath>
 #include <cctype>
-#include <cstdint>
 #include <map>
 #include <string>
 #include <utility>
@@ -15,17 +12,6 @@ namespace RE
 {
     using FormID = std::uint32_t;
     struct bhkCharacterController;
-
-    struct NiPoint3
-    {
-        float x{}, y{}, z{};
-        NiPoint3 operator+(NiPoint3 b) const { return { x + b.x, y + b.y, z + b.z }; }
-        NiPoint3 operator-(NiPoint3 b) const { return { x - b.x, y - b.y, z - b.z }; }
-        NiPoint3 operator*(float k) const { return { x * k, y * k, z * k }; }
-        NiPoint3 operator/(float k) const { return { x / k, y / k, z / k }; }
-        float Dot(NiPoint3 b) const { return x * b.x + y * b.y + z * b.z; }
-        float Length() const { return std::sqrt(Dot(*this)); }
-    };
 
     struct PlayerCharacter
     {

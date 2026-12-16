@@ -47,13 +47,20 @@ namespace Blast
             const float keep = (std::min)(Settings::blastBackKeep, Settings::blastBackPeak);
             return keep + (Settings::blastBackPeak - keep) * std::exp(-(a_tau - r) / Settings::blastBackDecay);
         }
+
+        void EndLocked(const char* a_why)
+        {
+            if (g_state.active.exchange(false) && Settings::debugLog) {
+                logger::info("#{} 爆炸冲量结束：{}（τ = {:.2f} s）", g_state.serial, a_why, Tau());
+            }
+        }
     }
 
     bool Active() { return g_state.active.load(std::memory_order_relaxed); }
 
     void Begin(RE::PlayerCharacter* a_player, std::uint32_t a_serial, float a_lead)
     {
-        auto* cc = a_player->GetCharController();
+        auto* cc = a_player ? a_player->GetCharController() : nullptr;
         if (!cc) {
             return;
         }
@@ -77,37 +84,31 @@ namespace Blast
 
     void End(const char* a_why)
     {
-        if (g_state.active.exchange(false) && Settings::debugLog) {
-            std::lock_guard l(g_state.lock);
-            logger::info("#{} 爆炸冲量结束：{}（τ = {:.2f} s）", g_state.serial, a_why, Tau());
-        }
+        if (!Active()) return;
+        std::lock_guard l(g_state.lock);
+        EndLocked(a_why);
     }
 
     bool Apply(RE::bhkCharacterController* a_cc)
     {
-        if (!Active()) {
-            return false;
-        }
-        float dx, dy, tau, gap;
-        int   logged;
-        {
-            std::lock_guard l(g_state.lock);
-            dx = g_state.dirX;
-            dy = g_state.dirY;
-            tau = Tau();
-            gap = std::chrono::duration<float>(Clock::now() - g_state.lastApply).count();
-            g_state.lastApply = Clock::now();
-            logged = g_state.logged;
-        }
-        const float back = BackSpeed(tau);
+        if (!a_cc || !Active()) return false;
+        // 在同一个物理步内完成读写，旧冲量的超时不能撤销新冲量。
+        std::lock_guard l(g_state.lock);
+        if (!g_state.active) return false;
+        const float dx = g_state.dirX, dy = g_state.dirY;
+        const float tau = Tau();
+        const auto now = Clock::now();
+        const float gap = std::chrono::duration<float>(now - g_state.lastApply).count();
+        g_state.lastApply = now;
         if (tau > Settings::blastMaxTime) {
-            End("超时");
+            EndLocked("超时");
             return false;
         }
         if (tau > 0.3f && gap > 0.12f) {   // 已有一段时间不在空中 / 起跳状态 = 落地了（地面状态不进本钩子）
-            End("落地");
+            EndLocked("落地");
             return false;
         }
+        const float back = BackSpeed(tau);
         float o[4];
         _mm_storeu_ps(o, a_cc->outVelocity.quad);
         const float k = back / kHavokToUnits;
@@ -119,11 +120,9 @@ namespace Blast
         }
         a_cc->outVelocity.quad = _mm_setr_ps(o[0], o[1], o[2], o[3]);
         static constexpr float kMarks[] = { 0.1f, 0.4f, 0.8f, 1.2f };
+        const int logged = g_state.logged;
         if (Settings::debugLog && logged < 4 && tau >= kMarks[logged]) {
-            {
-                std::lock_guard l(g_state.lock);
-                ++g_state.logged;
-            }
+            ++g_state.logged;
             logger::info("#{} 爆炸 τ = {:.2f} s：后撤 {:.0f} /s，竖直 {:.0f} /s（{}）", g_state.serial, tau, back,
                 o[2] * kHavokToUnits, ownZ ? "本补丁写入" : "物理");
         }
