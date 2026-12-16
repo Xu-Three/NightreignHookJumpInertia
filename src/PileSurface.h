@@ -39,6 +39,8 @@ namespace PileSurface
     constexpr float reach = 149.33333f;  // 7 英尺。分片以后仍限制总范围
     constexpr float patchRadius = 64.f;   // 原版单片火墙半径 3 英尺
 
+    Point Origin(const Scene& scene, Point foot, Point start);
+    bool Reachable(const Scene& scene, Point foot, Point contact, Point target, float height);
     Plan Sample(const Scene& scene, Point foot, Point muzzle, Point forward, Mode mode);
     RE::NiMatrix3 Axes(Point normal);
     bool Touches(const Scene& scene, const Plan& plan, Point foot, float height);

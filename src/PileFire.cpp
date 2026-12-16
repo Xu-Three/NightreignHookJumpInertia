@@ -25,6 +25,8 @@ namespace PileFire
             float age{}, next{};
             bool ignited{};
             int checks{};
+            RE::BSSoundHandle loop;
+            bool playing{};
             std::array<RE::NiPointer<RE::BSTempEffectParticle>, 12> effects{};
         };
 
@@ -44,9 +46,33 @@ namespace PileFire
             return cell && (field.space ? Space(actor) == field.space : cell->GetFormID() == field.cell);
         }
 
+        // 旧火墙的循环声存在 HAZD 上。整发共用一个固定声源，不能每片各放一份。
+        void StartLoop(Field& field)
+        {
+            if (!field.plan.count) return;
+            auto* data = RE::TESDataHandler::GetSingleton();
+            auto* hazard = data ? data->LookupForm<RE::BGSHazard>(0x8C1, plugin) : nullptr;
+            auto* sound = hazard ? hazard->data.sound : nullptr;
+            auto* audio = RE::BSAudioManager::GetSingleton();
+            if (!audio || !sound || !audio->GetSoundHandle(field.loop, sound)) return;
+            field.playing = field.loop.SetPosition(field.plan.points[0].pos) && field.loop.Play();
+            if (!field.playing) field.loop.Stop();
+            if (Settings::pileLog) logger::info("[燃烧声 #{}] 描述={:08X} 播放={}",
+                field.serial, sound->GetFormID(), field.playing);
+        }
+
+        void StopLoop(Field& field)
+        {
+            if (!field.playing) return;
+            field.playing = false;
+            const bool stopped = !field.loop.IsValid() || field.loop.FadeOutAndRelease(100) || field.loop.Stop();
+            if (Settings::pileLog) logger::info("[燃烧声 #{}] 停止={}", field.serial, stopped);
+        }
+
         void Ignite(Field& field, RE::TESObjectCELL* cell)
         {
             field.ignited = true;
+            StartLoop(field);
             for (std::size_t i = 0; i < field.plan.count; ++i) {
                 const auto& h = field.plan.points[i];
                 const auto pos = h.pos + h.normal * 2.5f;
@@ -68,6 +94,8 @@ namespace PileFire
         {
             constexpr float times[] = { .5f, 5.f, 9.5f };
             if (!Settings::pileLog || field.checks >= 3 || field.age < Delay(field.mode) + times[field.checks]) return;
+            if (field.playing) logger::info("[燃烧声 #{}] {:.1f}s 活跃={}",
+                field.serial, times[field.checks], field.loop.IsPlaying());
             int loaded = 0, aligned = 0;
             float farthest = 0;
             for (std::size_t i = 0; i < field.plan.count; ++i) {
@@ -139,6 +167,7 @@ namespace PileFire
 
     void Reset()
     {
+        for (auto& field : active) StopLoop(field);
         active.clear();
         PileImpact::Reset();
         PileContact::Reset();
@@ -195,6 +224,10 @@ namespace PileFire
         PileContact::Tick();
         if (active.empty()) return;
         auto* ui = RE::UI::GetSingleton();
+        if (ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
+            Reset();
+            return;
+        }
         if (!ui || ui->GameIsPaused()) return;
         auto* player = RE::PlayerCharacter::GetSingleton();
         const float dt = RE::GetSecondsSinceLastFrame();
@@ -204,6 +237,7 @@ namespace PileFire
             auto& f = *it;
             f.age += dt;
             if (!Here(player, f) || f.age >= Delay(f.mode) + lifetime) {
+                StopLoop(f);
                 if (Settings::pileLog) {
                     logger::info("[火场 #{}] 撤出 {:.3f}s", f.serial, f.age);
                     spdlog::default_logger()->flush();

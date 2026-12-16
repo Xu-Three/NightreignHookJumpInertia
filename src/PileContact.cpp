@@ -1,4 +1,5 @@
 #include "PileContact.h"
+#include "PileWorld.h"
 #include "Settings.h"
 #include <chrono>
 #include <mutex>
@@ -28,14 +29,21 @@ namespace PileContact
         {
             PreHitCallbackReturn result{};
             auto* player = RE::PlayerCharacter::GetSingleton();
-            if (hit.attacker != player || !hit.hittingRigidBody) return result;
+            if (!player || hit.attacker != player || !hit.hittingRigidBody) return result;
             std::lock_guard lock(gate);
             if (window.body != hit.hittingRigidBody) return result;
             // Precision 在命中暂停、相机抖动和实际近战前调用这里。
             auto* actor = hit.target ? hit.target->As<RE::Actor>() : nullptr;
             if (window.hit || !actor || actor == player || actor->IsDead() || actor->IsDisabled() ||
-                !actor->IsHostileToActor(player)) {
+                !actor->Is3DLoaded() || !actor->IsHostileToActor(player)) {
                 result.bIgnoreHit = true;
+                return result;
+            }
+            const PileSurface::World scene(player);
+            if (!scene.Ready() || !PileSurface::Reachable(scene, player->GetPosition(), hit.hitPos,
+                                                          actor->GetPosition(), actor->GetHeight())) {
+                result.bIgnoreHit = true;
+                if (Settings::pileLog) logger::info("[遮挡 #{}] 跳过直击 {:08X}", window.serial, actor->GetFormID());
                 return result;
             }
             window.hit = actor->GetFormID();

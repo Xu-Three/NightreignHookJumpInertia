@@ -54,7 +54,15 @@ int main()
     auto air = Sample(map, { 0, 0, 850 }, { 0, 60, 885 }, forward, Mode::Air);
     assert(air.count == 11 && air.points[0].pos.Length() < .001f);
     assert(Delay(Mode::Air) == .2f && Delay(Mode::Charged) > Delay(Mode::Ground));
+    const Point origin{ 0, 100, 83 };
+    assert(Origin(map, {}, origin).y == 100.f);
+    assert(std::abs(Origin(map, {}, { 0, 50, -10 }).z - 16.f) < .0001f);
     map.wallY = 70;
+    assert(std::abs(Origin(map, {}, origin).y - 44.f) < .0001f);
+    assert(Reachable(map, {}, { 0, 62, 83 }, { 0, 60, 0 }, 140));
+    assert(!Reachable(map, {}, { 0, 78, 83 }, { 0, 60, 0 }, 140));
+    assert(!Reachable(map, {}, { 0, 62, 83 }, { 0, 81, 0 }, 140));
+    assert(!Reachable(map, {}, { 0, 62, -4 }, { 0, 62, 0 }, 140));
     auto wall = Sample(map, {}, { 0, 42, 91 }, forward, Mode::Charged);
     assert(wall.wall && wall.count >= 6 && wall.points[0].normal.y < -.99f);
     for (std::size_t i = 0; i < wall.count; ++i) {

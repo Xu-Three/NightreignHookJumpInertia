@@ -73,6 +73,37 @@ namespace PileSurface
         points[count++] = hit;
     }
 
+    Point Origin(const Scene& scene, Point foot, Point start)
+    {
+        const Point chest = foot + Point(0, 0, 83);
+        auto end = start;
+        Hit hit;
+        if (scene.Pick(chest, start, hit) && hit.normal.z < .52f) {
+            const auto retreat = chest - hit.pos;
+            end = hit.pos + retreat * (std::min)(1.f, 26.f / (std::max)(1.f, retreat.Length()));
+        }
+        // 斜木构可能只挡住桩口下方。给会下落的地火留出通向地板的空间。
+        if (end.z > foot.z + 42.f && scene.Pick(end, { end.x, end.y, foot.z - 24.f }, hit) &&
+            hit.pos.z > foot.z + 18.f && hit.pos.z < end.z - 2.f && hit.normal.z < .78f) {
+            const Point retreat{ foot.x - end.x, foot.y - end.y, 0.f };
+            end += retreat * (std::min)(.85f, 18.f / (std::max)(1.f, retreat.Length()));
+        }
+        if (scene.Pick({ end.x, end.y, start.z + 84.f }, { end.x, end.y, start.z - 26.f }, hit) &&
+            hit.normal.z > .52f && end.z < hit.pos.z + 16.f && hit.pos.z < foot.z + 64.f) {
+            end.z = hit.pos.z + 16.f;
+        }
+        return end;
+    }
+
+    bool Reachable(const Scene& scene, Point foot, Point contact, Point target, float height)
+    {
+        if (!Valid(foot) || !Valid(contact) || !Valid(target) || !std::isfinite(height)) return false;
+        const auto chest = foot + up * 83.f;
+        // 既查接触位置，也查受击者同一高度的躯干。贴墙穿模不能绕过遮挡。
+        target.z += std::clamp(contact.z - target.z, 8.f, std::clamp(height, 16.f, 260.f));
+        return Visible(scene, chest, contact) && Visible(scene, chest, target);
+    }
+
     Plan Sample(const Scene& scene, Point foot, Point muzzle, Point forward, Mode mode)
     {
         Plan out;

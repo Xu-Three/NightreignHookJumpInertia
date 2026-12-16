@@ -25,11 +25,13 @@
 
 ## 袭击桩柱的初爆和铺火
 
-5.2.0 候选需要配套 ESP。新投射物 8C4 的爆炸 8C5 不再放置旧火场。缺少这对记录时继续走原有左手施法路径。请保留旧存档需要的法术与脚本。
+5.2.0 候选需要同版 ESP、动作和配置。使用 1.5.97 配套的 Address Library。新 ESP 用 8C5 直接初爆，保留旧存档需要的记录。只有缺少 8C5 的旧 ESP 才沿用左手施法路径。请勿单独替换其中一项。
 
-- [PileOrigin](src/PileOrigin.cpp) 校正桩口。[PileFire](src/PileFire.cpp) 只触发本发初爆，并独立安排持续 10 秒的火场。每次接触检查对每个敌人最多投送一次玩家的地火法术。
-- [PileWorld](src/PileWorld.cpp) 读取场景碰撞。[PileSurface](src/PileSurface.cpp) 用击发瞬间的位置选择静态落点和朝向，空中先找脚下地面。分片不依附人物。
-- [场景几何检查](tests/test_surface.cpp) 覆盖地面、墙面、斜坡、台阶、遮挡和空中落点。加载、玩家归属、伤害和经验须用配套套件另验。
+- [PileOrigin](src/PileOrigin.cpp) 校正桩口。[PileImpact](src/PileImpact.cpp) 让物理和火焰共享一次原生范围、遮挡与距离判定。物理只在相应的武器增益判定中读取击发时的主手，火焰按单个敌人的效果实例计算。
+- [PilePower](src/PilePower.h) 在击发时读取等级。默认基础为 40 加等级减一，普通和空中两段各占一半，蓄力每段为基础的 75%，地火每秒为基础的 12.5%。可通过 [PileDamage 配置](NightreignWylderSkills.ini) 调整。
+- [PileContact](src/PileContact.cpp) 将 Precision 的 0.01 倍近战命中限定在真实桩头上，每发最多一个敌人。范围爆炸不会再创建一圈近战碰撞。
+- [PileWorld](src/PileWorld.cpp) 读取场景碰撞。[PileSurface](src/PileSurface.cpp) 选择静态落点和朝向，空中先找脚下地面。[PileFire](src/PileFire.cpp) 管理十秒火场。同一发的多片火焰共享每个敌人的一秒间隔。
+- [几何测试](tests/test_surface.cpp) 覆盖地面、墙面、斜坡、台阶、遮挡和空中落点。[数值测试](tests/test_power.cpp) 覆盖等级、配置与不同帧率。动作接触、实际伤害与经验还需配套套件进行游戏内验证。
 
 ### 旧配置迁移
 
