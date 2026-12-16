@@ -63,7 +63,13 @@ bool GetDragAnchor(uint32_t,RE::NiPoint3&){return false;}
 }
 namespace HookSkin {
 bool enabled=false;
-bool Draw(const HookRope::Output&,float,const RE::NiMatrix3&,std::uint32_t) {return enabled;}
+bool Draw(const HookRope::Output& out, float, const RE::NiMatrix3&, std::uint32_t)
+{
+    assert(std::isfinite(out.arc) && std::isfinite(out.deflection));
+    assert((out.points.back() - out.head).SqrLength() == 0.f);
+    for (const auto& p : out.points) assert(std::isfinite(p.SqrLength()));
+    return enabled;
+}
 }
 namespace HookContact {
     RE::NiAVObject* visible=nullptr;
@@ -111,7 +117,7 @@ struct Effect {
             }
         }
     }
-    int count(const std::vector<Obj*>& bars)const{
+    auto count(const std::vector<Obj*>& bars) const {
         return std::count_if(bars.begin(),bars.end(),[](Obj* p){return p->world.scale>.002;});
     }
 };
@@ -119,7 +125,11 @@ int main(int argc,char** argv) {
     using namespace HookPuppet;
     using namespace HookAim;
     // 不传资源时验证直线收绳兜底。带曲线的检查沿用同一套场景。
-    assert(argc == 1 || (argc == 2 && HookRope::Load(argv[1])));
+    assert(argc == 1 || argc == 2);
+    if (argc == 2) {
+        const bool loaded = HookRope::Load(argv[1]);
+        assert(loaded);
+    }
     int startupScans = 0, launchScans = 0;
     for(int mode:{0,1,2,3,4,5}) {
         HookSkin::enabled=mode>=3;
@@ -169,7 +179,8 @@ int main(int argc,char** argv) {
             assert(active.rest->world.scale<.01);
             assert(prior.count(prior.longBars)==0&&prior.count(prior.shortBars)==0);
             if(now<end-.001){
-                int a=active.count(active.longBars),b=active.count(active.shortBars);
+                const auto a = active.count(active.longBars);
+                const auto b = active.count(active.shortBars);
                 if(HookSkin::enabled){assert(a==0&&b==0);continue;}
                 assert((a>0) != (b>0));
                 if(now>.32 && now<state.release)assert(a>0);
@@ -207,5 +218,6 @@ int main(int argc,char** argv) {
         assert(!ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial, last));
     }
     assert(startupScans == 90 && launchScans == 6);
-    std::printf("scene: 6 cases, %d startup scans, %d launch scans, handoff and reset OK\n", startupScans, launchScans);
+    std::printf("scene: %s, 6 cases, %d startup scans, %d launch scans, handoff and reset OK\n",
+        argc == 2 ? "curve" : "fallback", startupScans, launchScans);
 }

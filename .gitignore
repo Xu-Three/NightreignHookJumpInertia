@@ -3,3 +3,14 @@ lib/
 .xmake/
 vsxmake*/
 .vscode/
+
+# 本地构建、回归测试和诊断产物
+__pycache__/
+*.pyc
+*.dll
+*.pdb
+*.lib
+*.exp
+*.obj
+*.exe
+*.log

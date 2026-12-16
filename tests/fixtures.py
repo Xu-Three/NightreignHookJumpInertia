@@ -1,5 +1,6 @@
-"""把插件的场景和接触代码放进离线测试环境。只去掉引擎初始化和游戏依赖头文件。"""
+"""提取插件代码供离线测试，另生成一份与游戏资源无关的模拟绳线。"""
 from pathlib import Path
+from struct import pack
 
 
 def unique(text, marker):
@@ -39,9 +40,27 @@ def velocity_unit(src):
     return body.replace(clock, "using Clock = TestClock;")
 
 
+def sample_curve():
+    """按 HookRope::Load 的 NWR1 格式生成简单弧线，首尾偏移量始终为零。"""
+    frames, samples = 29, 65
+    body = bytearray()
+    for frame in range(frames):
+        t = frame / (frames - 1)
+        body.extend(pack("<7f", 0, 12, 0, 1, 0, 0, 0))
+        for point in range(samples):
+            u = point / (samples - 1)
+            bend = 4 * u * (1 - u)
+            body.extend(pack("<3f", (2 * t - 1) * bend, 0, -3 * bend))
+    checksum = 2166136261
+    for octet in body:
+        checksum = ((checksum ^ octet) * 16777619) & 0xFFFFFFFF
+    return pack("<4sIII", b"NWR1", frames, samples, checksum) + body
+
+
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     dest = root / "build/tests"
     dest.mkdir(parents=True, exist_ok=True)
+    (dest / "sample.nwr").write_bytes(sample_curve())
     for name, extract in (("scene", scene_unit), ("contact", contact_unit), ("velocity", velocity_unit)):
         (dest / f"{name}_impl.inl").write_text(extract(root / "src"), encoding="utf-8")

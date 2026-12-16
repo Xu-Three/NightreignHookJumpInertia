@@ -13,3 +13,4 @@ for %%t in (test_scene test_contact test_velocity) do (
     cl /nologo /std:c++latest /permissive- /EHsc /utf-8 /W3 /DNOMINMAX /UNDEBUG /Isrc /Ibuild\tests /Fobuild\tests\ /Febuild\tests\%%t.exe tests\%%t.cpp || exit /b 1
     build\tests\%%t.exe || exit /b 1
 )
+build\tests\test_scene.exe build\tests\sample.nwr || exit /b 1
