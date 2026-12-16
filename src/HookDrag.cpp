@@ -8,6 +8,7 @@ namespace HookDrag
     namespace
     {
         using Clock = HookAim::Clock;
+        constexpr float maxDrift = 90.f;
         // 只由主循环更新。未收到本发爪头的命中回执前，不施加牵引硬直，不碰目标位置。
         struct State
         {
@@ -17,7 +18,7 @@ namespace HookDrag
             HookAim::Shot shot;
             bool pullTarget{}, airborne{};
             float height{};
-            RE::NiPoint3 from{}, to{};
+            RE::NiPoint3 from{}, to{}, lastPlaced{};
             Clock::time_point arrival{}, started{};
         };
         State current;
@@ -30,14 +31,15 @@ namespace HookDrag
             const float stop = Settings::pullStopGap;
             const auto currentAnchor = tp + RE::NiPoint3(0, 0, current.height);
             // 目标已经离开锚点或切换地块，不能从新位置把它抓回来。
-            if ((currentAnchor - current.shot.anchor).Length() > 90.f || distance > Settings::targetMaxRange + 40.f) return false;
+            const float drift = (currentAnchor - current.shot.anchor).Length();
+            if (!std::isfinite(drift) || drift > maxDrift || distance > Settings::targetMaxRange + 40.f) return false;
             if (current.spell) {
                 if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
                     caster->CastSpellImmediate(current.spell, false, target, 1.0f, false, 0.0f, player);
                 }
             }
             if (distance <= stop + 1.f) return false;
-            current.from = tp;
+            current.from = current.lastPlaced = tp;
             current.to = { pp.x + flat.x * stop / distance, pp.y + flat.y * stop / distance, tp.z };
             current.started = now;
             if (Settings::hookLog) {
@@ -115,10 +117,18 @@ namespace HookDrag
                 return;
             }
         }
+        // 远距离牵引一帧也能移动上百单位。只检查上次写入后目标自身的偏移。
+        const float drift = (target->GetPosition() - current.lastPlaced).Length();
+        if (!std::isfinite(drift) || drift > maxDrift) {
+            if (Settings::hookLog) logger::info("[牵引 #{}] 目标已离开上次落点 {:.1f}，停止牵引", current.serial, drift);
+            Reset();
+            return;
+        }
         const float elapsed = std::chrono::duration<float>(now - current.started).count();
         const float u = Settings::dragDuration > 0 ? std::clamp(elapsed / Settings::dragDuration, 0.f, 1.f) : 1.f;
         const float blend = u * u * (3.f - 2.f * u);
-        target->SetPosition(current.from + (current.to - current.from) * blend, true);
+        current.lastPlaced = current.from + (current.to - current.from) * blend;
+        target->SetPosition(current.lastPlaced, true);
         if (u >= 1.f) Reset();
     }
 
