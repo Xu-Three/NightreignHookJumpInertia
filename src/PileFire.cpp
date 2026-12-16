@@ -1,4 +1,5 @@
 #include "PileFire.h"
+#include "CastSwitch.h"
 #include "PileContact.h"
 #include "PileWorld.h"
 #include "PileImpact.h"
@@ -187,9 +188,7 @@ namespace PileFire
             return true;
         }
         const World scene(actor);
-        auto* mark = data->LookupForm<RE::EffectSetting>(0x817, plugin);
-        auto* target = actor->AsMagicTarget();
-        const bool air = mark && target && target->HasMagicEffect(mark);
+        const bool air = CastSwitch::TakeAirPile();
         const auto mode = charged ? Mode::Charged : air ? Mode::Air : Mode::Ground;
         const auto yaw = actor->GetAngleZ();
         const auto foot = actor->GetPosition();

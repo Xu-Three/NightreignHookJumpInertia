@@ -20,6 +20,7 @@ namespace CastSwitch
         Clock::time_point ready{}, takeoff{};
         std::array<Id, 9> hook{};
         std::atomic<std::uint64_t> epoch{};
+        std::atomic<bool> airPile{};
 
         template<std::size_t N>
         void Resolve(RE::TESDataHandler* data, std::array<Id, N>& out, const std::array<Id, N>& local)
@@ -71,6 +72,9 @@ namespace CastSwitch
                 }
                 const auto ticket = ++epoch;
                 const auto kind = it - triggers.begin();
+                // 817 只给 OAR 选片用。钩爪交接会让击发晚于它的 1 秒有效期。
+                // 先记本次实际放行的 803，即使关闭上冲或击发前落地也不会丢失分支。
+                airPile = kind == 3;
                 if (auto* tasks = SKSE::GetTaskInterface()) {
                     tasks->AddTask([ticket, kind]() {
                         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -95,8 +99,19 @@ namespace CastSwitch
     void Reset()
     {
         ++epoch;
+        airPile = false;
         std::lock_guard lock(gate);
         ready = takeoff = {};
+    }
+
+    void ConfirmAirBlast()
+    {
+        airPile = true;
+    }
+
+    bool TakeAirPile()
+    {
+        return airPile.exchange(false);
     }
 
     float TakeoffDelay()
