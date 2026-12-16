@@ -53,7 +53,8 @@ namespace CastSwitch
         bool Finished(RE::PlayerCharacter* player)
         {
             // 同一帧收到的起手停止事件不能算打断。蓄力和普通均以真实击发为准。
-            if (hold.elapsed > 3.5f || !player->IsWeaponDrawn() || player->IsDead() || player->IsInKillMove()) return true;
+            // 拔刀已由令牌核对。在切换动作的帧上，角色状态快照可能与正在播放的动作不一致。
+            if (hold.elapsed > 3.5f || player->IsDead()) return true;
             if (hold.skill == View::pile) {
                 if (hold.elapsed < .35f) return false;
                 if (player->IsAttacking()) hold.attacking = true;
@@ -166,6 +167,9 @@ namespace CastSwitch
             if (!hold.owner && !handler->IsInputEventHandlingEnabled()) return;
             hold = { handler, next };
             handler->SetInputEventHandlingEnabled(false);
+            if (Settings::pileLog) logger::info("[视角] 起手 {} 拔刀={} 终结={} 仍接受切换={}",
+                next == View::hook ? "钩爪" : "桩柱", player->IsWeaponDrawn(), player->IsInKillMove(),
+                handler->IsInputEventHandlingEnabled());
         }
         if (!hold.owner || ui->GameIsPaused()) return;
         const float dt = RE::GetSecondsSinceLastFrame();
