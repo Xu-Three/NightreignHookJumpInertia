@@ -1,5 +1,6 @@
 #include "CastSwitch.h"
 #include "HookAim.h"
+#include "HookContact.h"
 #include "HookFacing.h"
 #include "HookPull.h"
 #include "Settings.h"
@@ -21,6 +22,49 @@ namespace CastSwitch
         std::array<Id, 9> hook{};
         std::atomic<std::uint64_t> epoch{};
         std::atomic<bool> airPile{};
+
+        // 只在玩家实际取得起手效果后暂缓切换视角。通知线程只投递请求，
+        // 已有帧回调负责操作玩家的切换键处理器。原本被禁用的输入不由本插件恢复。
+        enum class View { none, hook, pile };
+        std::atomic<View> requested{ View::none };
+        struct ViewHold
+        {
+            RE::TogglePOVHandler* owner{};  // 仅验证身份，不持有、不跨帧解引用
+            View skill{};
+            float elapsed{};
+            bool attacking{};
+        } hold;
+
+        RE::TogglePOVHandler* Handler()
+        {
+            auto* controls = RE::PlayerControls::GetSingleton();
+            return controls ? controls->togglePOVHandler : nullptr;
+        }
+
+        void ReleaseView()
+        {
+            if (!hold.owner) return;
+            auto* handler = Handler();
+            if (handler && handler == hold.owner) handler->SetInputEventHandlingEnabled(true);
+            if (Settings::pileLog) logger::info("[视角] 交还{}切换键 {:.3f}s", hold.skill == View::hook ? "钩爪" : "桩柱", hold.elapsed);
+            hold = {};
+        }
+
+        bool Finished(RE::PlayerCharacter* player)
+        {
+            // 同一帧收到的起手停止事件不能算打断。蓄力和普通均以真实击发为准。
+            if (hold.elapsed > 3.5f || !player->IsWeaponDrawn() || player->IsDead() || player->IsInKillMove()) return true;
+            if (hold.skill == View::pile) {
+                if (hold.elapsed < .35f) return false;
+                if (player->IsAttacking()) hold.attacking = true;
+                else if (hold.attacking) return true;
+                return false;
+            }
+            HookAim::Shot shot;
+            if (!HookAim::Get(shot)) return false;
+            const auto t = std::chrono::duration<float>(Clock::now() - shot.start).count();
+            return HookContact::Interrupted(shot.serial) || (shot.fired && t >= shot.back);
+        }
 
         template<std::size_t N>
         void Resolve(RE::TESDataHandler* data, std::array<Id, N>& out, const std::array<Id, N>& local)
@@ -72,6 +116,7 @@ namespace CastSwitch
                 }
                 const auto ticket = ++epoch;
                 const auto kind = it - triggers.begin();
+                requested = kind == 0 ? View::hook : View::pile;
                 // 施法通知不能证明空中剪辑真的播出，普通施放也可能收到 803。
                 // 这里只撤销旧信号，由本次剪辑的 NWS_PileBlast 单独置位。
                 airPile = false;
@@ -99,9 +144,33 @@ namespace CastSwitch
     void Reset()
     {
         ++epoch;
+        requested = View::none;
+        ReleaseView();
         airPile = false;
         std::lock_guard lock(gate);
         ready = takeoff = {};
+    }
+
+    void TickView()
+    {
+        const auto next = requested.exchange(View::none);
+        if (!hold.owner && next == View::none) return;
+
+        auto* ui = RE::UI::GetSingleton();
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* camera = RE::PlayerCamera::GetSingleton();
+        auto* handler = Handler();
+        if (!player || !ui || !handler || !camera || !camera->IsInThirdPerson() ||
+            ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || (hold.owner && hold.owner != handler)) return ReleaseView();
+        if (next == View::hook || next == View::pile) {
+            if (!hold.owner && !handler->IsInputEventHandlingEnabled()) return;
+            hold = { handler, next };
+            handler->SetInputEventHandlingEnabled(false);
+        }
+        if (!hold.owner || ui->GameIsPaused()) return;
+        const float dt = RE::GetSecondsSinceLastFrame();
+        if (std::isfinite(dt) && dt > 0.f) hold.elapsed += dt;
+        if (Finished(player)) ReleaseView();
     }
 
     void ConfirmAirBlast()
@@ -111,6 +180,7 @@ namespace CastSwitch
 
     bool TakeAirPile()
     {
+        if (hold.skill == View::pile) ReleaseView();
         return airPile.exchange(false);
     }
 

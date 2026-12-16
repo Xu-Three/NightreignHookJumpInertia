@@ -6,6 +6,7 @@
 #include "PileLight.h"
 #include "PileFire.h"
 #include "CastTiming.h"
+#include "CastSwitch.h"
 #include "HookAim.h"
 #include "HookFacing.h"
 #include "HookPull.h"
@@ -351,6 +352,7 @@ namespace HookPuppet
                 HookSkin::End();
                 Apply();
                 HookContact::Commit();
+                CastSwitch::TickView();
                 PileLight::Tick();
                 PileFire::Tick();
                 CastTiming::Tick();
