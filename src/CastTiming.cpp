@@ -38,6 +38,28 @@ namespace CastTiming
             return camera && camera->IsInFirstPerson();
         }
 
+        // BFCO 交回下落时，动作图的跳跃变量可能短暂清零。只在钩爪跳标记
+        // 和角色控制器都确认离地时使用空中入口。落地后立刻恢复原来的选招条件。
+        RE::SpellItem* SelectPileTrigger(RE::StaticFunctionTag* tag, RE::SpellItem* standard)
+        {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!standard || !player || IsFirstPerson(tag)) return nullptr;
+            auto* cc = player->GetCharController();
+            using State = RE::hkpCharacterStateType;
+            if (!cc || (cc->context.currentState != State::kJumping && cc->context.currentState != State::kInAir)) return standard;
+            auto* data = RE::TESDataHandler::GetSingleton();
+            auto* effects = player->AsMagicTarget();
+            auto* jump = data ? data->LookupForm<RE::EffectSetting>(Settings::airMarkID, Settings::plugin) : nullptr;
+            if (!jump || !effects || !effects->HasMagicEffect(jump)) return standard;
+            auto* air = data->LookupForm<RE::SpellItem>(0x818, Settings::plugin);
+            if (!air) {
+                logger::warn("[换招] 缺少钩爪跳空中入口 818，沿用原有分支");
+                return standard;
+            }
+            if (Settings::pileLog) logger::info("[换招] 钩爪跳选用空中入口 818，物理状态 {}", static_cast<int>(cc->context.currentState));
+            return air;
+        }
+
         float TakeoffDelay(RE::StaticFunctionTag*) { return CastSwitch::TakeoffDelay(); }
         float OpeningDelay(RE::StaticFunctionTag*) { return CastSwitch::OpeningDelay(); }
 
@@ -110,6 +132,7 @@ namespace CastTiming
     {
         if (!vm) return false;
         vm->RegisterFunction("IsFirstPerson", "NWSPileNative", IsFirstPerson, false);
+        vm->RegisterFunction("SelectPileTrigger", "NWSPileNative", SelectPileTrigger, false);
         vm->RegisterFunction("SendStops", "NWSPileNative", SendStops, false);
         // 只读互斥保护的时钟。普通桩柱不必为这条检查等待下一次主线程调度。
         vm->RegisterFunction("TakeoffDelay", "NWSPileNative", TakeoffDelay, true);
