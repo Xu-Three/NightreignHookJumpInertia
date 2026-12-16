@@ -74,6 +74,11 @@ namespace PRECISION_API {
     } api;
     auto* RequestPluginAPI(InterfaceVersion){return &api;}
 }
+// 隔离桩柱的两个入口，本文件只验证钩爪选择和双程回执。
+namespace PileContact {
+    void Install(PRECISION_API::IVPrecision1*) {}
+    void After(const PRECISION_API::PrecisionHitData&, const RE::HitData&) {}
+}
 #include "contact_impl.inl"
 
 // 游戏图会把本插件自己发的事件回送给它。只应屏蔽此处生成的事件。

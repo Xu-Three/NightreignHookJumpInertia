@@ -35,7 +35,7 @@ namespace PileSurface
     }
 
     constexpr float lifetime = 10.f;
-    constexpr float interval = .30f;
+    constexpr float interval = .10f;  // 接触检测。伤害按角色单独间隔一秒。
     constexpr float reach = 149.33333f;  // 7 英尺。分片以后仍限制总范围
     constexpr float patchRadius = 64.f;   // 原版单片火墙半径 3 英尺
 

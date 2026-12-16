@@ -115,7 +115,7 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
     Settings::Load();
     if (auto* papyrus = SKSE::GetPapyrusInterface(); !papyrus || !papyrus->Register(CastTiming::Register))
         logger::error("[施放] 未能注册桩柱起手接口");
-    SKSE::AllocTrampoline(64);
+    SKSE::AllocTrampoline(128);
     if (Settings::enabled) {
         Carry::Install();
     }

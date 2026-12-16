@@ -99,7 +99,7 @@ namespace PileOrigin
         if (PileFire::Start(actor, spell, pos,
                 spell == dh->LookupForm<RE::SpellItem>(0x8B3, "NightreignWylderSkills.esp"))) return true;
 
-        // 兼容旧 ESP 或缺少主循环回调的安装。新载体投送后不得再补发原法术。
+        // 仅为旧 ESP 保留左手施放。新版本已处理的击发不再二次投送。
         const bool moved = (pos - old).Length() >= .01f;
         if (Settings::hookLog) {
             logger::info("[桩柱] {:08X} 桩口 ({:.1f}, {:.1f}, {:.1f}) → ({:.1f}, {:.1f}, {:.1f})，角色高 {:.1f}",

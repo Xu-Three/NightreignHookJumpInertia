@@ -1,4 +1,5 @@
 #pragma once
+#include "PilePower.h"
 
 // 设置：Data\SKSE\Plugins\NightreignWylderSkills.ini（缺省值见下；[General] 共用、[Inertia] 钩爪跳惯性 / 空中打桩、[Hook] 钩爪射击）
 // 3.7.0：原独立补丁 NightreignHookJumpInertia 0.2.2 并入追踪者技艺，惯性部分的键名不变（只是换了段名）。
@@ -11,6 +12,7 @@ namespace Settings
     inline bool castTiming = false;
     inline bool pileLight = true;
     inline bool pileLog = false;
+    inline PilePower::Settings pileDamage;
     inline float pileIntensity = 1.15f;
     inline float pileRadiusScale = 1.0f;
 

@@ -244,6 +244,9 @@ namespace Settings
         reuseTube = Bool("Performance", "bReuseTube", true);
         fastPile = Bool("Performance", "bFastPile", true);
         castTiming = Bool("Performance", "bCastTiming", false);
+        pileDamage.initial = Float("PileDamage", "fBase", 40.f);
+        pileDamage.perLevel = Float("PileDamage", "fPerLevel", 1.f);
+        pileDamage.burnRatio = Float("PileDamage", "fBurnRatio", .125f);
         constexpr auto section = "PileHeatLight";
         pileLight = Bool(section, "bEnabled", true);
         pileLog = Bool(section, "bLog", false);

@@ -1,4 +1,5 @@
 #include "HookAim.h"
+#include "PileContact.h"
 #include "HookCast.h"
 #include "HookTarget.h"
 #include "HookTrajectory.h"
@@ -120,6 +121,7 @@ namespace HookAim
                 if (tag != Settings::pullStartEvent) {
                     HookAttackGuard::OnGraphEvent(tag);
                     HookContact::Event(tag);
+                    PileContact::Event(tag);
                     HookFacing::OnGraphEvent(tag);
                     HookPull::OnGraphEvent(tag);
                     return RE::BSEventNotifyControl::kContinue;

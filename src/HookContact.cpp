@@ -1,4 +1,5 @@
 #include "HookContact.h"
+#include "PileContact.h"
 #include "PrecisionAPI.h"
 #include "Settings.h"
 
@@ -38,8 +39,9 @@ namespace HookContact
         Frame frame;     // 下面两项只由主循环访问
         Sweep sweep;
 
-        void OnHit(const PRECISION_API::PrecisionHitData& contact, const RE::HitData&)
+        void OnHit(const PRECISION_API::PrecisionHitData& contact, const RE::HitData& data)
         {
+            PileContact::After(contact, data);
             if (!contact.attacker || contact.attacker != RE::PlayerCharacter::GetSingleton() ||
                 !contact.hittingRigidBody || !contact.target) return;
             std::lock_guard l(mutex);
@@ -114,6 +116,7 @@ namespace HookContact
         bool hasReceiver = false;
         if (GetModuleHandleA("Precision.dll")) {
             auto* api = static_cast<IVPrecision1*>(RequestPluginAPI(InterfaceVersion::V1));
+            PileContact::Install(api);
             hasReceiver = api && api->AddPostHitCallback(SKSE::GetPluginHandle(), OnHit) == APIResult::OK;
         }
         if (hasReceiver) logger::info("[接触] Precision 命中回执已注册，锁定自拉与牵引等待本发爪头确认");
