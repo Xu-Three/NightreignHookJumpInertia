@@ -6,5 +6,5 @@ for /f "tokens=*" %%i in ('"%locator%" -latest -products * -requires Microsoft.V
 if not defined vs exit /b 1
 call "%vs%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=x64 -host_arch=x64 || exit /b 1
 if not exist build\tests mkdir build\tests
-cl /nologo /std:c++latest /permissive- /EHsc /utf-8 /W4 /Isrc /FItests\standin.h /Fobuild\tests\ /Febuild\tests\regression.exe tests\regression.cpp src\HookAirProbe.cpp src\HookTrajectory.cpp src\Settings.cpp || exit /b 1
+cl /nologo /std:c++latest /permissive- /EHsc /utf-8 /W4 /Isrc /Itests /FIstandin.h /Fobuild\tests\ /Febuild\tests\regression.exe tests\regression.cpp src\HookAirProbe.cpp src\HookTrajectory.cpp src\Settings.cpp || exit /b 1
 build\tests\regression.exe || exit /b 1
