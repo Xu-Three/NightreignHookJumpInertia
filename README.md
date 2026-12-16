@@ -4,8 +4,8 @@
 原独立补丁“追踪者钩爪跳惯性补丁”（`NightreignHookJumpInertia` 0.2.2）并入本插件，旧补丁需在 MO2 中禁用 / 删除
 （同时加载时本插件会在日志里警告）。
 
-- 版本：跟随追踪者技艺（`xmake.lua` 的 `set_version` = `..\version.txt`，`deploy_plugin.py` 核对）。
-- 部署：`mods\黑夜君临追踪者技艺-Nightreign Wylder Skills\SKSE\Plugins\NightreignWylderSkills.dll` / `.pdb` / `.ini`。
+- 主 DLL 的版本取自当前提交的 [`xmake.lua`](xmake.lua) 中的 `set_version`。套件和其他插件可以独立升版。
+- 插件安装目标为配套 Mod 的 `SKSE\Plugins\NightreignWylderSkills.dll`。保留已有的用户 INI，PDB 供调试使用。
 - 前置：SKSE64、Address Library（SE 1.5.97）。日志：`文档\My Games\Skyrim Special Edition\SKSE\NightreignWylderSkills.log`。
 - 模块：
   | 模块 | 作用 |
@@ -21,11 +21,11 @@
 
 ## 编译与部署流程
 
-1. 源码以本目录为准；推送用本地编译仓库 `.tools\ci-repos\NightreignHookJumpInertia`（名字沿用旧补丁；复制本目录内容后提交，
-   远端 `github.com/Xu-Three/NightreignHookJumpInertia`，私有），用本机 git 凭据管理器的登录。
-2. 推送 `main` 后 GitHub Actions 自动构建（约 30 分钟）；`.tools\ci-repos\ci_wait.sh` 等待完成并下载任务日志。
-3. `git fetch origin ci-results` 后运行 `python scripts\nightreign-skills\deploy_plugin.py`：核对源码与编译仓库一致、版本一致、
-   构建状态与提交号，部署 DLL / PDB；ini 由 `build.py` 复制（已存在不覆盖）。
+[Xu-Three/NightreignHookJumpInertia](https://github.com/Xu-Three/NightreignHookJumpInertia) 是追踪者主插件的**公开构建仓库**。仓库名沿用旧补丁名，当前构建目标为 `NightreignWylderSkills.dll`。此处只维护插件编译所需的源码和配置及配套说明。请勿提交凭据、本机配置、游戏资源、存档或录制文件。
+
+1. [构建工作流](.github/workflows/build.yml) 在推送至 `main` 时运行，也支持手动触发。仅修改说明且跳过构建的提交不会刷新产物。
+2. 工作流自动覆盖公开的 [ci-results 分支](https://github.com/Xu-Three/NightreignHookJumpInertia/tree/ci-results)。该分支包含 `status.txt` 和 `build.log`（最多保留日志末尾 60,000 字节）。成功时另含 DLL 和可用的 PDB 调试符号。此分支仅保留最近一次回写结果。
+3. 取用产物时，确认 `status.txt` 为 `success` 且后面的完整提交号与目标构建一致，再核对版本、校验和及 SKSE 导出。配套的 ESP、脚本与配置需由对应版本的 Mod 提供。
 
 ---
 以下为原独立补丁（0.1.0~0.2.2）的说明，3.7.0 起 ini 段名改为 `[Inertia]`，键名与默认值不变。
