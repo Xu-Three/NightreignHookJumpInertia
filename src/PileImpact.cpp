@@ -118,6 +118,8 @@ namespace PileImpact
                 if (scope && type == Entry::kModAttackDamage && !weapon && value == scope->value &&
                     scope->target == victim && scope->owner == attacker) {
                     const float before = *value;
+                    if (Settings::pileLog) logger::info("[条件 #{}] {:08X} 重击={} 失衡={}",
+                        scope->serial, victim->GetFormID(), attacker->IsPowerAttacking(), victim->IsStaggering());
                     original(type, attacker, scope->weapon, victim, value);
                     if (Settings::pileLog) logger::info("[物理 #{}] {:08X} EP35 {:.4f} → {:.4f}",
                         scope->serial, victim->GetFormID(), before, *value);

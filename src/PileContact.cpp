@@ -138,7 +138,11 @@ namespace PileContact
     {
         if (!Settings::pileLog || !hit.hittingRigidBody || !hit.target) return;
         std::lock_guard lock(gate);
-        if (window.body == hit.hittingRigidBody && window.hit == hit.target->GetFormID())
+        if (window.body == hit.hittingRigidBody && window.hit == hit.target->GetFormID()) {
             logger::info("[桩头 #{}] 直击 {:08X} 近战={:.5f}", window.serial, window.hit, data.totalDamage);
+            logger::info("[接触值 #{}] 武器={:08X} 物理={:.5f} 减免={:.5f} 重击={} 接触={:.1f},{:.1f},{:.1f}",
+                window.serial, data.weapon ? data.weapon->GetFormID() : 0, data.physicalDamage, data.resistedPhysicalDamage,
+                data.flags.any(RE::HitData::Flag::kPowerAttack), data.hitPosition.x, data.hitPosition.y, data.hitPosition.z);
+        }
     }
 }

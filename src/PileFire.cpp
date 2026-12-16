@@ -4,6 +4,7 @@
 #include "PileImpact.h"
 #include "Settings.h"
 #include <deque>
+#include <iterator>
 
 namespace PileFire
 {
@@ -19,7 +20,7 @@ namespace PileFire
             Mode mode{};
             Plan plan{};
             float perSecond{};
-            struct Contact { RE::ActorHandle target; float next; };
+            struct Contact { RE::ActorHandle target; PilePower::ContactTimer timer; };
             std::vector<Contact> contacts;
             float age{}, next{};
             bool ignited{};
@@ -117,12 +118,11 @@ namespace PileFire
                 // 8F0 每次持续一秒。接触检测可以更密，但同一发对同一个角色最多每秒续一次。
                 auto& entries = field.contacts;
                 auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& c) { return c.target == handle; });
-                if (it != entries.end()) {
-                    if (field.age < it->next) continue;
-                    it->next = field.age + 1.f;
-                } else {
-                    entries.push_back({ handle, field.age + 1.f });
+                if (it == entries.end()) {
+                    entries.push_back({ handle, {} });
+                    it = std::prev(entries.end());
                 }
+                if (!it->timer.Ready(field.age, field.next)) continue;
                 PileImpact::Apply(player, actor.get(), spell, field.perSecond, field.serial);
                 if (Settings::pileLog) logger::info("[火场 #{}] {:.3f}s 接触 {:08X}",
                     field.serial, field.age, actor->GetFormID());
@@ -204,7 +204,10 @@ namespace PileFire
             auto& f = *it;
             f.age += dt;
             if (!Here(player, f) || f.age >= Delay(f.mode) + lifetime) {
-                if (Settings::pileLog) logger::info("[火场 #{}] 撤出 {:.3f}s", f.serial, f.age);
+                if (Settings::pileLog) {
+                    logger::info("[火场 #{}] 撤出 {:.3f}s", f.serial, f.age);
+                    spdlog::default_logger()->flush();
+                }
                 PileImpact::Release(f.serial);
                 it = active.erase(it);
                 continue;

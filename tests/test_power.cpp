@@ -2,10 +2,32 @@
 #include <cassert>
 #include <cstdio>
 #include <limits>
+#include <initializer_list>
 
 int main()
 {
     using namespace PilePower;
+    // 含抖动的帧间隔，连续接触十秒应恰好结算十次。多片或同帧重复查询不能叠加。
+    for (int fps : { 24, 30, 49, 60, 90, 120, 144 }) {
+        ContactTimer timer;
+        int count = 0;
+        float age = 0, scan = 0, last = -1;
+        for (int i = 0; age < 10.f; ++i, age += (i % 2 ? 1.15f : .85f) / fps) {
+            if (age < scan) continue;
+            do { scan += .1f; } while (scan <= age);
+            if (timer.Ready(age, scan)) {
+                assert(age >= last + 1.f);
+                last = age;
+                ++count;
+            }
+            assert(!timer.Ready(age, scan));
+        }
+        assert(count == 10);
+    }
+    ContactTimer late;
+    float scan = 4.f;
+    assert(late.Ready(.1f, scan) && !late.Ready(.9f, scan) && scan == 1.1f);
+    assert(late.Ready(7.f, scan) && !late.Ready(7.05f, scan));
     for (int level = 1; level <= 65535; ++level) {
         const auto ground = Compute(static_cast<std::uint16_t>(level), false);
         const auto charged = Compute(static_cast<std::uint16_t>(level), true);
