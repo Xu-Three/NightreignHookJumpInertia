@@ -1,4 +1,6 @@
 #include "CastTiming.h"
+#include "CastSwitch.h"
+#include "PileOrigin.h"
 #include "HookAim.h"
 #include "Settings.h"
 
@@ -29,10 +31,16 @@ namespace CastTiming
         std::uint32_t reported = 0;
         std::array<RE::FormID, 8> ids{};
 
+        float TakeoffDelay(RE::StaticFunctionTag*) { return CastSwitch::TakeoffDelay(); }
+        float OpeningDelay(RE::StaticFunctionTag*) { return CastSwitch::OpeningDelay(); }
+
         // 默认注册为非 tasklet 原生函数，同一调用中完成八个事件，返回后才允许 PlayIdle。
         bool SendStops(RE::StaticFunctionTag*, RE::Actor* actor)
         {
             if (!actor || actor != RE::PlayerCharacter::GetSingleton() || !Settings::fastPile) return false;
+            // 已经开播的钩爪在最初几帧还不接受同帧取消。只在这一小段内沿用脚本原有的
+            // 短等待与八个事件，避免 BFCO 把桩柱排到约一秒以后才开播，而机械臂已提前展开。
+            if (CastSwitch::OpeningDelay() > 0.f) return false;
             static const char* const events[] = {
                 "TkDodgeStop", "MCO_DodgeStop", "attackstop", "idlestop",
                 "blockStop", "blockHitStop", "idlestop", "BfcoJumpStop"
@@ -95,6 +103,10 @@ namespace CastTiming
     {
         if (!vm) return false;
         vm->RegisterFunction("SendStops", "NWSPileNative", SendStops, false);
+        // 只读互斥保护的时钟。普通桩柱不必为这条检查等待下一次主线程调度。
+        vm->RegisterFunction("TakeoffDelay", "NWSPileNative", TakeoffDelay, true);
+        vm->RegisterFunction("OpeningDelay", "NWSPileNative", OpeningDelay, false);
+        vm->RegisterFunction("CastBlast", "NWSPileNative", PileOrigin::Cast, false);
         return true;
     }
 

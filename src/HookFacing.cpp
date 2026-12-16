@@ -150,6 +150,11 @@ namespace HookFacing
         }
     }
 
+    void YieldToPile()
+    {
+        Release("桩柱接管");
+    }
+
     void OnGameLoaded()
     {
         Release("读档");

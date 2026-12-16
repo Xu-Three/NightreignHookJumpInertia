@@ -1,3 +1,4 @@
+#include "HookContact.h"
 #include "HookPose.h"
 #include "HookRope.h"
 #include "HookPuppet.h"
@@ -149,6 +150,7 @@ namespace HookPuppet
 
         void HidePuppets(const Refs& a_r)
         {
+            for (auto* node : a_r.docks) Hide(node);
             for (const auto& pp : a_r.puppets) {
                 Hide(pp.head);
                 for (auto* s : pp.segs) {
@@ -178,7 +180,19 @@ namespace HookPuppet
         {
             g_writes.clear();
             HookAim::Shot s;
-            if (!Settings::hookPuppet || !HookAim::Get(s)) return;
+            if (!Settings::hookPuppet) return;
+            if (!HookAim::Get(s)) {
+                // 法术结束以后，已挂接的 ARTO 仍可能留在场景树数秒。
+                // 上一帧在飞的爪头需要最后一次写入隐藏比例，不能停在空中等模型卸载。
+                if (g_track.launched && !g_track.done) {
+                    auto* player = RE::PlayerCharacter::GetSingleton();
+                    if (auto* tree = player ? player->Get3D(false) : nullptr) {
+                        HidePuppets(Collect(tree));
+                        g_track.done = true;
+                    }
+                }
+                return;
+            }
             if (s.serial != g_track.serial || s.start != g_track.start) {
                 g_track = Track{};
                 g_track.serial = s.serial;
@@ -194,13 +208,12 @@ namespace HookPuppet
             const float finish = s.back + (s.jumpVisual ? 0.15f : 0.0f);
             if (t >= finish + 0.055f || t > 4.0f) {
                 HidePuppets(r);
-                for (auto* node : r.docks) Hide(node);
                 if (Settings::hookLog && g_track.logged)
                     logger::info("[钩索 #{}] 已收纳，惯性位移峰值 {:.2f}", s.serial, g_track.peak);
                 g_track.done = true;
                 return;
             }
-            if (t < s.launch || r.puppets.empty() || !r.ropeRoot || !r.launch) {
+            if (t < s.launch || r.puppets.empty() || !r.ropeRoot || !r.launch || HookContact::Interrupted(s.serial)) {
                 HidePuppets(r);
                 return;
             }
@@ -251,6 +264,7 @@ namespace HookPuppet
             head.rotate = out.rotation;
             head.scale = in.scale;
             Put(active.head, head);
+            HookContact::Pose(s, tr.tEnd, t, finish, active.head, r.puppets.size() > 1);
 
             HookRope::Layout layout;
             const bool complete = std::all_of(r.dockPool.begin(), r.dockPool.end(), [](auto* n) { return n != nullptr; });
@@ -344,6 +358,7 @@ namespace HookPuppet
                 Compute();
                 HookSkin::End();
                 Apply();
+                HookContact::Commit();
                 PileLight::Tick();
                 CastTiming::Tick();
             }

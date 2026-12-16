@@ -16,17 +16,19 @@
 // 3.8.0：钩爪朝准心发射 + 抛射物模拟（HookAim），飞行钩爪 / 钩索改由插件驱动木偶节点（HookPuppet，取代 HookRope）。
 #include "Carry.h"
 #include "HookAim.h"
+#include "HookContact.h"
 #include "HookFacing.h"
 #include "HookPuppet.h"
 #include "HookSkin.h"
 #include "PileLight.h"
 #include "CastTiming.h"
+#include "CastSwitch.h"
 #include "HookPull.h"
 #include "Settings.h"
 
 namespace
 {
-    constexpr auto kVersion = "4.19.1";   // 与 version.txt / xmake.lua 同步
+    constexpr auto kVersion = "5.1.3";   // 与 version.txt / xmake.lua 同步
 
     // 4.9.1：前置框架自检。缺任何一个都会让钩爪 / 桩柱的某段链路静默失效，以前只能靠人工比对日志。
     //   只记日志，不改变行为（TDM 另由 HookFacing / HookAim 取接口时记录）。
@@ -83,10 +85,14 @@ namespace
                 Carry::OnDataLoaded();
             }
             CastTiming::Install();
+            CastSwitch::Install();
+            HookContact::Install();
             HookAim::OnDataLoaded();
             HookFacing::OnDataLoaded();
             break;
         case SKSE::MessagingInterface::kPreLoadGame:
+            CastSwitch::Reset();
+            HookContact::Reset();
             HookSkin::Reset();
             PileLight::Reset();
             break;

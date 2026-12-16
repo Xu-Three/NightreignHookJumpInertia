@@ -38,6 +38,7 @@ namespace HookAim
         bool                fallback = false; // 4.9.1：开始时间来自 fStartFallback 兜底（真实事件晚到时可重新对齐）
     };
 
+    void YieldToPile();      // 桩柱成功起手后结束本发
     void OnDataLoaded();     // 查找标记，注册效果施加事件
     void OnGameLoaded();     // 给玩家挂动画事件监听（剪辑开始事件）
     bool Get(Shot& a_out);   // 最近一次施放（已对齐开始时间；没收到事件时按 fStartFallback）；没有返回 false
@@ -48,7 +49,5 @@ namespace HookAim
     bool GetTrajectory(std::uint32_t a_serial, Shot& a_out);              // 取 Tick 算好的轨迹（HookPuppet 摆木偶用）
     void SetLaunchPoint(std::uint32_t a_serial, const RE::NiPoint3& a_pos); // HookPuppet 收集到真实出膛点时写入
     bool GetDragAnchor(std::uint32_t a_serial, RE::NiPoint3& a_out);      // 牵引中钩索锚点跟随目标当前位置
-    // 4.5.0 / 4.6.0：出膛帧命中锁定目标时施放环战技牵引硬直，并按 fDragDuration 平滑把目标拉到身前
-    void OnTargetHit(const Shot& a_shot);
     std::uint32_t CurrentSerial();   // 最近一次施放序号（HookFacing 对照用）
 }
