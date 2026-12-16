@@ -179,6 +179,7 @@ namespace PileFire
         field.perSecond = power.perSecond;
         const PileImpact::Shot shot{ field.serial, weapon ? weapon->GetFormID() : 0, spell->GetFormID(), power };
         const auto id = PileImpact::Create(actor, explosion, origin, shot);
+        PileContact::Strike(field.serial);
         if (!id) logger::error("[桩柱 #{}] 原生初爆创建失败", field.serial);
         if (Settings::hookLog) {
             logger::info("[桩柱 #{}] {} 初爆={:08X} 脚点={:.1f},{:.1f},{:.1f} 桩口={:.1f},{:.1f},{:.1f} 取点={} 等级={} 武器={:08X}",

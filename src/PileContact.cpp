@@ -18,6 +18,7 @@ namespace PileContact
             const void* body{};
             RE::FormID hit{};
             bool queued{};
+            std::uint32_t serial{};
         };
         std::mutex gate;
         Window window;
@@ -71,16 +72,19 @@ namespace PileContact
         window = {};
     }
 
+    // 部分行为图会忽略未知注释。只有真实击发才开一次窗，空中第二次机械伸出不会重开。
+    void Strike(std::uint32_t serial)
+    {
+        if (!available) return;
+        std::lock_guard lock(gate);
+        window = { Clock::now(), nullptr, 0, true, serial };
+    }
+
     void Event(std::string_view tag)
     {
         if (!available) return;
-        if (tag == "NWS_PileStrike") {
-            std::lock_guard lock(gate);
-            window = { Clock::now(), nullptr, 0, true };
-        } else if (tag == "Collision_AttackEnd" || tag == "Collision_AttackStart" ||
-                   tag == "Collision_Cancel" || tag == "attackStop") {
-            Reset();
-        }
+        if (tag == "Collision_AttackEnd" || tag == "Collision_AttackStart" ||
+            tag == "Collision_Cancel" || tag == "attackStop" || tag == "staggerStart") Reset();
     }
 
     void Tick()
@@ -135,6 +139,6 @@ namespace PileContact
         if (!Settings::pileLog || !hit.hittingRigidBody || !hit.target) return;
         std::lock_guard lock(gate);
         if (window.body == hit.hittingRigidBody && window.hit == hit.target->GetFormID())
-            logger::info("[桩头] 直击 {:08X} 近战={:.5f}", window.hit, data.totalDamage);
+            logger::info("[桩头 #{}] 直击 {:08X} 近战={:.5f}", window.serial, window.hit, data.totalDamage);
     }
 }

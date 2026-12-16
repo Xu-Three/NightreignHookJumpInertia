@@ -48,9 +48,13 @@ namespace PileImpact
         };
         struct SpellFrame
         {
+            RE::Actor* owner;
+            RE::Actor* target;
+            RE::MagicItem* spell;
             const RE::Effect* effect;
             float amount;
             bool used{};
+            float seen{}, supplied{}, boosted{};
         };
 
         std::mutex gate;
@@ -155,18 +159,31 @@ namespace PileImpact
             static inline REL::Relocation<decltype(thunk)> original;
         };
 
-        // 普通火球还有一个恐惧效果。全法术 magnitudeOverride 会把它也改掉。
-        // 只在本线程本次即时施放读取第一个效果基础值时替换一次，增益和抗性留给游戏。
+        // SE 1.5.97 ActiveEffect::AdjustForPerks 在 EP29 传入的正是本实例的 magnitude。
+        // 以记录值为基准换算，保留已有符号与系数。火球的恐惧效果、其他法术与共享记录均不变。
         struct Magnitude
         {
-            static float thunk(const RE::Effect* effect)
+            using Entry = RE::BGSEntryPoint::ENTRY_POINT;
+            static void thunk(Entry type, RE::Actor* owner, RE::MagicItem* spell, RE::Actor* target, float* value)
             {
-                auto* frame = spellFrame;
-                if (frame && !frame->used && frame->effect == effect) {
-                    frame->used = true;
-                    return frame->amount;
+                auto* f = spellFrame;
+                if (f && !f->used && value && type == Entry::kModSpellMagnitude &&
+                    owner == f->owner && target == f->target && spell == f->spell) {
+                    static_assert(offsetof(RE::ActiveEffect, magnitude) == 0x78);
+                    const auto* active = reinterpret_cast<const RE::ActiveEffect*>(
+                        reinterpret_cast<std::uintptr_t>(value) - offsetof(RE::ActiveEffect, magnitude));
+                    const float base = f->effect->effectItem.magnitude;
+                    if (active->effect == f->effect && base > 0.f && std::isfinite(base)) {
+                        f->used = true;
+                        f->seen = *value;
+                        *value *= f->amount / base;
+                        f->supplied = *value;
+                        original(type, owner, spell, target, value);
+                        f->boosted = *value;
+                        return;
+                    }
                 }
-                return original(effect);
+                original(type, owner, spell, target, value);
             }
             static inline REL::Relocation<decltype(thunk)> original;
         };
@@ -186,9 +203,9 @@ namespace PileImpact
         const auto visible = REL::ID(42677).address() + 0x38C;
         const auto damage = REL::ID(42677).address() + 0x3D0;
         const auto perk = REL::ID(42844).address() + 0xA1;
-        const auto magnitude = REL::ID(33632).address() + 0xC50;
+        const auto magnitude = REL::ID(33278).address() + 0x60;
         if (!Calls(visible, 42680) || !Calls(damage, 42835) || !Calls(perk, 23073) ||
-            !Calls(magnitude, 10919) || !Calls(REL::ID(33635).address() + 0x186, 42657)) return false;
+            !Calls(magnitude, 23073) || !Calls(REL::ID(33635).address() + 0x186, 42657)) return false;
         auto& trampoline = SKSE::GetTrampoline();
         Visible::original = trampoline.write_call<5>(visible, Visible::thunk);
         Damage::original = trampoline.write_call<5>(damage, Damage::thunk);
@@ -228,11 +245,12 @@ namespace PileImpact
             !std::isfinite(amount) || amount <= 0.f) return;
         auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant);
         if (!caster) return;
-        SpellFrame frame{ magic->effects[0], amount };
+        SpellFrame frame{ player, target, magic, magic->effects[0], amount };
         Scope<SpellFrame> guard(spellFrame, &frame);
         caster->CastSpellImmediate(magic, false, target, 1.f, false, 0.f, player);
-        if (Settings::pileLog) logger::info("[火焰 #{}] {:08X} 法术={:03X} 基础={:.4f} 已取值={}",
-            serial, target->GetFormID(), magic->GetFormID() & 0xFFF, amount, frame.used);
+        if (Settings::pileLog) logger::info("[火焰 #{}] {:08X} 法术={:03X} 基础={:.4f} 已取值={} EP29 {:.4f} → {:.4f} → {:.4f}",
+            serial, target->GetFormID(), magic->GetFormID() & 0xFFF, amount, frame.used,
+            frame.seen, frame.supplied, frame.boosted);
     }
 
     void Dispatch()
