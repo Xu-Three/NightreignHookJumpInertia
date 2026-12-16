@@ -31,6 +31,13 @@ namespace CastTiming
         std::uint32_t reported = 0;
         std::array<RE::FormID, 8> ids{};
 
+        // 两枚令牌在扣点前共用。只在主线程读取当前视角，不依赖外部 Camera 脚本。
+        bool IsFirstPerson(RE::StaticFunctionTag*)
+        {
+            auto* camera = RE::PlayerCamera::GetSingleton();
+            return camera && camera->IsInFirstPerson();
+        }
+
         float TakeoffDelay(RE::StaticFunctionTag*) { return CastSwitch::TakeoffDelay(); }
         float OpeningDelay(RE::StaticFunctionTag*) { return CastSwitch::OpeningDelay(); }
 
@@ -102,6 +109,7 @@ namespace CastTiming
     bool Register(RE::BSScript::IVirtualMachine* vm)
     {
         if (!vm) return false;
+        vm->RegisterFunction("IsFirstPerson", "NWSPileNative", IsFirstPerson, false);
         vm->RegisterFunction("SendStops", "NWSPileNative", SendStops, false);
         // 只读互斥保护的时钟。普通桩柱不必为这条检查等待下一次主线程调度。
         vm->RegisterFunction("TakeoffDelay", "NWSPileNative", TakeoffDelay, true);
