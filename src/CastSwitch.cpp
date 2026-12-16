@@ -72,9 +72,9 @@ namespace CastSwitch
                 }
                 const auto ticket = ++epoch;
                 const auto kind = it - triggers.begin();
-                // 817 只给 OAR 选片用。钩爪交接会让击发晚于它的 1 秒有效期。
-                // 先记本次实际放行的 803，即使关闭上冲或击发前落地也不会丢失分支。
-                airPile = kind == 3;
+                // 施法通知不能证明空中剪辑真的播出，普通施放也可能收到 803。
+                // 这里只撤销旧信号，由本次剪辑的 NWS_PileBlast 单独置位。
+                airPile = false;
                 if (auto* tasks = SKSE::GetTaskInterface()) {
                     tasks->AddTask([ticket, kind]() {
                         auto* player = RE::PlayerCharacter::GetSingleton();

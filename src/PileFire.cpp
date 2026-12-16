@@ -188,7 +188,13 @@ namespace PileFire
             return true;
         }
         const World scene(actor);
-        const bool air = CastSwitch::TakeAirPile();
+        bool air = CastSwitch::TakeAirPile();
+        // 不启用动作监听时，改看仍在玩家身上的空中机械效果。817 选片标记只持续一秒。
+        if (!air && !charged && (!Settings::enabled || Settings::blastEvent.empty())) {
+            auto* art = data->LookupForm<RE::EffectSetting>(0x80B, plugin);
+            auto* target = actor->AsMagicTarget();
+            air = art && target && target->HasMagicEffect(art);
+        }
         const auto mode = charged ? Mode::Charged : air ? Mode::Air : Mode::Ground;
         const auto yaw = actor->GetAngleZ();
         const auto foot = actor->GetPosition();
