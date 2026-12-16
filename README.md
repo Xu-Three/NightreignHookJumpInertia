@@ -23,6 +23,14 @@
 
 钩爪跳惯性和空中桩柱冲量由 [Carry](src/Carry.cpp) 和 [Blast](src/Blast.cpp) 处理。桩柱取点、动态灯光、招式切换和施放计时分别见 [PileOrigin](src/PileOrigin.cpp)、[PileLight](src/PileLight.cpp)、[CastSwitch](src/CastSwitch.cpp)、[CastTiming](src/CastTiming.cpp)。
 
+## 袭击桩柱的初爆和铺火
+
+5.2.0 候选需要配套 ESP。新投射物 8C4 的爆炸 8C5 不再放置旧火场。缺少这对记录时继续走原有左手施法路径。请保留旧存档需要的法术与脚本。
+
+- [PileOrigin](src/PileOrigin.cpp) 校正桩口。[PileFire](src/PileFire.cpp) 只触发本发初爆，并独立安排持续 10 秒的火场。每次接触检查对每个敌人最多投送一次玩家的地火法术。
+- [PileWorld](src/PileWorld.cpp) 读取场景碰撞。[PileSurface](src/PileSurface.cpp) 用击发瞬间的位置选择静态落点和朝向，空中先找脚下地面。分片不依附人物。
+- [场景几何检查](tests/test_surface.cpp) 覆盖地面、墙面、斜坡、台阶、遮挡和空中落点。加载、玩家归属、伤害和经验须用配套套件另验。
+
 ### 旧配置迁移
 
 - 连续绳用 `bContinuousRope`，绳腹惯性用 `fRopeInertia`。旧键 `bSkinHook` 没有控制当前连续绳。

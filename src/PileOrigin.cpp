@@ -1,4 +1,5 @@
 #include "PileOrigin.h"
+#include "PileFire.h"
 #include "Settings.h"
 
 // 爆心沿用动作中的左手魔法节点。只在临墙、跨斜板或扎入地面时调整这一次施法的取点。
@@ -28,7 +29,7 @@ namespace PileOrigin
                 RE::BSReadLockGuard guard(world->worldLock);
                 world->PickObject(pick);
                 const auto& result = pick.rayOutput;
-                if (!result.HasHit() || !(result.hitFraction >= 0 && result.hitFraction < 1)) return false;
+                if (!result.HasHit() || !result.rootCollidable || !(result.hitFraction >= 0 && result.hitFraction < 1)) return false;
                 // 避免把人物、临时物件的高度当作地面。
                 using L = RE::COL_LAYER;
                 switch (result.rootCollidable->GetCollisionLayer()) {
@@ -95,6 +96,10 @@ namespace PileOrigin
         const Point old = node->world.translate;
         const Point pos = Resolve(actor, old);
         if (!Valid(pos)) return false;
+        if (PileFire::Start(actor, spell, pos,
+                spell == dh->LookupForm<RE::SpellItem>(0x8B3, "NightreignWylderSkills.esp"))) return true;
+
+        // 兼容旧 ESP 或缺少主循环回调的安装。新载体投送后不得再补发原法术。
         const bool moved = (pos - old).Length() >= .01f;
         if (Settings::hookLog) {
             logger::info("[桩柱] {:08X} 桩口 ({:.1f}, {:.1f}, {:.1f}) → ({:.1f}, {:.1f}, {:.1f})，角色高 {:.1f}",

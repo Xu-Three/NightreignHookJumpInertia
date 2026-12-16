@@ -4,6 +4,7 @@
 #include "HookPuppet.h"
 #include "HookSkin.h"
 #include "PileLight.h"
+#include "PileFire.h"
 #include "CastTiming.h"
 #include "HookAim.h"
 #include "HookFacing.h"
@@ -351,6 +352,7 @@ namespace HookPuppet
                 Apply();
                 HookContact::Commit();
                 PileLight::Tick();
+                PileFire::Tick();
                 CastTiming::Tick();
             }
             static inline REL::Relocation<decltype(thunk)> func;
@@ -409,6 +411,7 @@ namespace HookPuppet
         auto& trampoline = SKSE::GetTrampoline();
         FrameHook::func = trampoline.write_call<5>(frame, FrameHook::thunk);
         LateHook::func = trampoline.write_call<5>(late, LateHook::thunk);
+        PileFire::Enable();
         logger::info("[钩爪] 已挂接主循环（{:X} / {:X}）", frame - REL::Module::get().base(), late - REL::Module::get().base());
     }
 }

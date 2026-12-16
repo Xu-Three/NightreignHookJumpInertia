@@ -6,6 +6,7 @@
 #include "HookPuppet.h"
 #include "HookSkin.h"
 #include "PileLight.h"
+#include "PileFire.h"
 #include "CastTiming.h"
 #include "CastSwitch.h"
 #include "HookPull.h"
@@ -13,7 +14,7 @@
 
 namespace
 {
-    constexpr auto kVersion = "5.1.5";   // 与 version.txt / xmake.lua 同步
+    constexpr auto kVersion = "5.2.0";   // 与 version.txt / xmake.lua 同步
 
     // 4.9.1：前置框架自检。缺任何一个都会让钩爪 / 桩柱的某段链路静默失效，以前只能靠人工比对日志。
     //   只记日志，不改变行为（TDM 另由 HookFacing / HookAim 取接口时记录）。
@@ -81,11 +82,13 @@ namespace
             HookPuppet::Reset();
             HookSkin::Reset();
             PileLight::Reset();
+            PileFire::Reset();
             break;
         case SKSE::MessagingInterface::kPostLoadGame:
         case SKSE::MessagingInterface::kNewGame:
             HookSkin::Reset();
             PileLight::Reset();
+            PileFire::Reset();
             if (Settings::enabled) {
                 Carry::OnGameLoaded();
             }
@@ -117,10 +120,8 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
         Carry::Install();
     }
     HookPull::Install();
-    // 关闭木偶后，出膛、牵引、朝向和灯光仍依赖主循环。
-    if (Settings::hookPuppet || Settings::lockFacing || Settings::pullEnabled || Settings::targetPull || Settings::pileLight || Settings::castTiming) {
-        HookPuppet::Install();
-    }
+    // 初爆后的延时铺火独立于钩索、补光和诊断开关。
+    HookPuppet::Install();
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     return true;
 }
