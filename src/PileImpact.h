@@ -10,6 +10,7 @@ namespace PileImpact
         RE::FormID weapon;
         RE::FormID spell;
         PilePower::Power power;
+        bool charged{};
     };
 
     bool Install();

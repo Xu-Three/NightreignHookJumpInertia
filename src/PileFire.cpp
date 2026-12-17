@@ -244,7 +244,7 @@ namespace PileFire
         field.plan = plan;
         field.next = Delay(mode);
         field.perSecond = power.perSecond;
-        const PileImpact::Shot shot{ field.serial, weapon ? weapon->GetFormID() : 0, spell->GetFormID(), power };
+        const PileImpact::Shot shot{ field.serial, weapon ? weapon->GetFormID() : 0, spell->GetFormID(), power, charged };
         const auto id = PileImpact::Create(actor, explosion, origin, shot);
         PileContact::Strike(field.serial);
         if (!id) logger::error("[桩柱 #{}] 原生初爆创建失败", field.serial);

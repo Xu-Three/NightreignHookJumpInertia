@@ -93,6 +93,11 @@ namespace HookFacing
         logger::info("[锁朝向] TDM 接口 V2：{}", g_tdm ? "已取得" : "取不到（未装 True Directional Movement？），钩爪射击不锁朝向");
     }
 
+    void YieldToAttack()
+    {
+        Release("冲刺派生接管");
+    }
+
     void YieldToPile()
     {
         Release("桩柱接管");

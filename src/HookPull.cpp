@@ -141,7 +141,8 @@ namespace HookPull
         // 钩点水平距离小于停距时（空中朝下看、钩点几乎在脚下），原本「钩点 − 100」
         //   会把目标算到角色身后、把人反向拉走。这里把停距缩到水平距离的一半，
         //   保证始终是朝钩点方向的小幅水平位移，不会倒退。
-        const float stop = (std::min)(Settings::pullStopBefore, len * 0.5f);
+        const float stop = a_shot.freeGround ? len - HookRange::Distance(len, Settings::range) :
+            (std::min)(Settings::pullStopBefore, len * 0.5f);
         RE::NiPoint3 target{ anchor.x - ux * stop, anchor.y - uy * stop, pos.z };
         const float tx = target.x - pos.x, ty = target.y - pos.y;
         const float travel = std::sqrt(tx * tx + ty * ty);
@@ -150,7 +151,9 @@ namespace HookPull
         const float hitAt = a_shot.launch + a_shot.tEnd + 0.02f;
         const float startAt = (std::max)(Settings::pullStart, (std::min)(hitAt, 0.90f));
         // 用时按行程估算（短距离快拉、长距离不超过动作的前冲段），再由 fPullEnd 封顶
-        const float travelTime = std::clamp(travel / Settings::pullSpeedNominal, Settings::pullMinTime, Settings::pullMaxTime);
+        const float travelTime = a_shot.freeGround ?
+            HookRange::Duration(travel, Settings::pullMinTime, Settings::pullMaxTime, Settings::pullSpeedNominal) :
+            std::clamp(travel / Settings::pullSpeedNominal, Settings::pullMinTime, Settings::pullMaxTime);
         const float endAt = (std::max)(startAt + 0.1f, (std::min)(Settings::pullEnd, startAt + travelTime));
 
         {
@@ -163,6 +166,9 @@ namespace HookPull
             g_state.serial = a_shot.serial;
             // 施放瞬间（ResolveTarget）的 airborne，不在出膛帧才采 IsInAir()；
             //   landed 同时读「自本发施放以来落地过」全局标志，覆盖落地早于 Begin 的情形。
+            g_state.ground = a_shot.freeGround;
+            g_state.dirX = ux;
+            g_state.dirY = uy;
             g_state.wasAir = a_castAirborne;
             g_state.landed = g_castLanded.load(std::memory_order_relaxed);
             g_state.start = a_shot.start;
@@ -211,10 +217,13 @@ namespace HookPull
             std::uint32_t serial = HookAim::CurrentSerial();
             bool dirFromTarget = false;
             float dirDevDeg = 0.0f;
+            float jumpSpeed = Settings::jumpForwardSpeed;
             {
                 std::lock_guard l(g_lock);
                 // 记录交接前的拉拽状态（下面会把 active 置 true / State{} 会清 target）
                 const bool hadPull = g_state.active;
+                if (g_state.ground && g_state.serial == serial)
+                    jumpSpeed = HookRange::Jump(from, jumpSpeed);
                 const RE::NiPoint3 pullTarget = g_state.target;
                 if (!g_state.active) {
                     g_state = State{};
@@ -229,7 +238,7 @@ namespace HookPull
                 g_state.jump = true;
                 g_state.jumpStart = now;
                 g_state.jumpFrom = from;
-                g_state.jumpSpeed = Settings::jumpForwardSpeed;
+                g_state.jumpSpeed = jumpSpeed;
                 g_state.jumpBlend = Settings::jumpBlendTime;
                 g_state.jumpUntil = Settings::jumpHandoffTime;
                 // 空中钩爪命中派生钩爪跳时，交接方向对齐钩点前 100 的目标点，
@@ -255,7 +264,7 @@ namespace HookPull
             Carry::Cancel("钩爪跳交接接管");
             if (Settings::hookLog) {
                 logger::info("[拉拽 #{}] 钩爪跳交接：{:.0f} → {:.0f} 单位/s（{:.3f} s），保持到 {:.2f} s，方向 {}（与朝向差 {:.1f}°）",
-                    serial, from, Settings::jumpForwardSpeed, Settings::jumpBlendTime, Settings::jumpHandoffTime,
+                    serial, from, jumpSpeed, Settings::jumpBlendTime, Settings::jumpHandoffTime,
                     dirFromTarget ? "钩点" : "玩家朝向", dirDevDeg);
             }
             return true;
@@ -432,6 +441,10 @@ namespace HookPull
 
     void OnCast()
     {
+        // 追加时立即撤掉上一发的运动所有权，不经 EndLocked 再开落地滑行。
+        std::lock_guard l(g_lock);
+        g_state = {};
+        g_active = false;
         g_castLanded.store(false, std::memory_order_relaxed);
     }
 

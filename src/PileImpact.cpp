@@ -256,6 +256,8 @@ namespace PileImpact
         auto* result = spawn(&data);
         if (!result || !Ours(result)) return 0;
         auto& runtime = result->GetExplosionRuntimeData();
+        // 仅改这一次初爆的搜索半径。共享 EXPL、火场采样、命中伤害与遮挡判定均沿用原值。
+        if (shot.charged) runtime.radius *= 1.2f;
         runtime.damage = shot.power.half;
         const auto ref = result->GetHandle();
         if (!ref) return 0;

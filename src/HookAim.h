@@ -23,9 +23,12 @@ namespace HookAim
         float               launch = 0.2f, release = 1.18f, back = 1.25f;
         bool                fired = false;    // 4.6.0：出膛回调已触发（Tick 幂等）
         bool                jumpVisual = false; // 派生专用序列还有 0.15 秒收纳
-        bool                fallback = false; // 4.9.1：开始时间来自 fStartFallback 兜底（真实事件晚到时可重新对齐）
+        bool                fallback = false;  // 未收到真实开播，按 fStartFallback 对齐
+        bool                freeGround = false;
+        bool                ground = false;
     };
 
+    Shot Preview(RE::PlayerCharacter* player);
     void YieldToPile();      // 桩柱成功起手后结束本发
     void OnDataLoaded();     // 查找标记，注册效果施加事件
     void Reset();            // 切换存档前撤销本发，不重用旧序号

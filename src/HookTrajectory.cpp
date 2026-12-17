@@ -161,8 +161,15 @@ namespace HookTrajectory
         if (airborne && Settings::airFlatAim) {
             aim.z = a_origin.z;
         }
+        const auto raw = Normalize(aim - a_origin);
+        const auto dir = ClampPitch(raw, yaw);
+        if (!airborne) {
+            // 以真实发射器为起点复核遮挡，穿过准心表面少许，避免恰落在终点的射线漏报。
+            // 朝天的直射保留仰角，能勾住上方实体，但不把急坠时掠过的远处地面当钩点。
+            const float len = (std::min)(Settings::range, (aim - a_origin).Length() + 3.f);
+            aim = a_origin + raw * len;
+        }
         const auto hookHit = Raycast(a_player, a_origin, aim);
-        const auto dir = ClampPitch(Normalize(aim - a_origin), yaw);
         int  layer = hookHit.layer;
         int  rays = cameraAim ? 2 : 1;
         bool dropped = false;
@@ -187,7 +194,7 @@ namespace HookTrajectory
 
         if (!dropped && !hookHit.hit && Settings::forceDrop) {
             dropped = true;
-            auto direction = dir;
+            auto direction = airborne ? dir : raw;
             if (airborne && direction.z > 0.f) {
                 direction.z = 0.f;
                 direction = Normalize(direction);
@@ -198,7 +205,8 @@ namespace HookTrajectory
             rays += drop.rays;
             layer = drop.layer;
             a_io.anchor = drop.point;
-            a_io.hit = drop.hit;
+            a_io.hit = drop.hit && (airborne || (direction.z < .10f &&
+                a_origin.z - drop.point.z <= Settings::dropMaxFall));
             a_io.tEnd = a_io.path.back().t;
             if (airborne && Settings::airDiag && Settings::hookLog) {
                 logger::info("[钩爪 #{}] 空中下坠：起点 {:.0f}，阶梯 {} 次，落点高差 {:.0f}，{}",
@@ -219,7 +227,7 @@ namespace HookTrajectory
             logger::info("[钩爪 #{}] 空中轨迹：3D 判定{}，锚点 Z 取水平基准 {:.0f}（钩爪 / 钩索按 3D 轨迹）",
                 a_io.serial, a_io.hit ? "命中" : "未命中（不位移，保留跳跃惯性）", a_origin.z);
         }
-        if (Settings::hookLog) {
+        if (a_io.serial && Settings::hookLog) {
             const float hx = a_io.anchor.x - pos.x, hy = a_io.anchor.y - pos.y;
             logger::info("[钩爪 #{}] 出膛轨迹：{}，朝向 {:.1f}°，飞行 {:.3f} s，{}，钩点水平 {:.0f}、高差 {:.0f}，碰撞层 {}，强制下落 {}，射线 {} 次；角色 ({:.0f}, {:.0f}, {:.0f})",
                 a_io.serial, cameraAim ? "镜头准心" : "固定前方", yaw * 57.29578f, a_io.tEnd,

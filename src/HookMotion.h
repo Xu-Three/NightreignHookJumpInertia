@@ -1,4 +1,5 @@
 #pragma once
+#include "HookRange.h"
 
 // 物理步只写水平分量。返回结束原因时调用方必须保留引擎原速度。
 namespace HookMotion
@@ -28,6 +29,8 @@ namespace HookMotion
         float                          arrive = 5.0f;
         Clock::time_point              lastLog{};
         // 钩爪跳交接：NWS_HookJumpGo 后按 jumpFrom → jumpSpeed 过渡，保持 jumpUntil 秒
+        bool                           ground = false;
+        float                          dirX{}, dirY{};
         bool                           jump = false;
         Clock::time_point              jumpStart{};
         float                          jumpFrom = 0.0f;
@@ -68,6 +71,12 @@ namespace HookMotion
 
             const float dx = target.x - position->x, dy = target.y - position->y;
             const float dist = std::sqrt(dx * dx + dy * dy);
+            if (ground) {
+                const float left = dx * dirX + dy * dirY;
+                if (left <= arrive) return { "到达自由钩点" };
+                const float speed = (std::min)(speedMax, HookRange::Speed(left, endAt - t, endAt - startAt, travel));
+                return { nullptr, dirX * speed / kUnitsPerHavok, dirY * speed / kUnitsPerHavok, t, speed, left };
+            }
             if (dist <= arrive) return { "到达目标" };
             const float remaining = (std::max)(endAt - t, .02f);
             const float speed = (std::min)(speedMax, dist / remaining);

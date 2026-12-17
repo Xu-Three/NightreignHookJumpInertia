@@ -1,6 +1,8 @@
 #include "HookAim.h"
 #include "PileContact.h"
 #include "HookCast.h"
+#include "HookRange.h"
+#include "HookControls.h"
 #include "HookTarget.h"
 #include "HookTrajectory.h"
 #include "HookPuppet.h"
@@ -26,6 +28,8 @@ namespace HookAim
         RE::SpellItem*          g_blockBrokenSpell = nullptr; // 00B910（Touch，给目标）
         RE::SpellItem*          g_artJumpSpell = nullptr;     // B70 派生钩爪跳专用机械特效
         RE::SpellItem*          g_artOffSpell = nullptr;      // B3E 收起机械特效（驱散常规）
+        RE::SpellItem* g_retract{};
+        std::uint32_t g_sounded{};
         Shot               g_published;                  // Tick 算好的轨迹，HookPuppet 取用
         std::atomic<bool>  g_dragCancel{ false };         // OnCast（事件线程）通知取消上一发牵引
 
@@ -55,6 +59,7 @@ namespace HookAim
                 cast = g_cast.shot.cast;
             }
             // 这些调用可能同步触发新事件，不能持有施放锁。
+            HookControls::ClearWindow();
             HookContact::PrepareNext(serial);
             auto target = HookTarget::Resolve(serial, cast);
             if (!IsPending(serial)) return;
@@ -119,6 +124,7 @@ namespace HookAim
                 }
                 const std::string_view tag = a_event->tag.c_str();
                 if (tag != Settings::pullStartEvent) {
+                    HookControls::Event(tag);
                     HookAttackGuard::OnGraphEvent(tag);
                     HookContact::Event(tag);
                     PileContact::Event(tag);
@@ -162,6 +168,8 @@ namespace HookAim
         g_marker = dh ? dh->LookupForm<RE::EffectSetting>(Settings::markerID, Settings::plugin) : nullptr;
         logger::info("[钩爪] 动作标记 {:08X}", g_marker ? g_marker->GetFormID() : 0);
         HookTarget::OnDataLoaded(dh);
+        g_retract = dh->LookupForm<RE::SpellItem>(0xB6D, Settings::plugin);
+        HookControls::Install(dh);
         g_dragSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::dragSpell, "EldenSkyrim.esp") : nullptr;
         g_breakAttackSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::breakAttackSpell, "EldenSkyrim.esp") : nullptr;
         g_blockBrokenSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::blockBrokenSpell, "EldenSkyrim.esp") : nullptr;
@@ -193,6 +201,7 @@ namespace HookAim
             g_dragCancel = false;
         }
         g_target = {};
+        HookControls::Reset();
         HookAttackGuard::Reset();
         HookContact::Reset();
         HookDrag::Reset();
@@ -307,6 +316,38 @@ namespace HookAim
             return { p.x + cs * Settings::mouthRight + sn * Settings::mouthAhead,
                 p.y - sn * Settings::mouthRight + cs * Settings::mouthAhead, p.z + Settings::mouthUp };
         }
+        bool Plan(RE::PlayerCharacter* player, const HookTarget::State& ts, Shot& traj)
+        {
+            const auto origin = Origin(player, traj.serial);
+            const bool locked = ts.target && (ts.pull || Settings::heavySnap || ts.airborne);
+            RE::NiPoint3 anchor{};
+            if (locked) {
+                anchor = ts.target->GetPosition();
+                anchor.z += HookDrag::Height(ts.target.get());
+            }
+            HookTrajectory::Trace(player, origin, traj, ts.airborne, locked ? &anchor : nullptr);
+            traj.ground = !ts.airborne;
+            traj.freeGround = traj.ground && !locked;
+            return locked;
+        }
+
+        void Retract(const Shot& s, float time)
+        {
+            if (!s.ground || g_sounded == s.serial || time < s.release) return;
+            g_sounded = s.serial;
+            if (!g_retract || time > s.back || !HookContact::Active(s.serial)) return;
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* caster = player ? player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant) : nullptr;
+            if (caster) caster->CastSpellImmediate(g_retract, false, player, 1.f, false, 0.f, player);
+            if (Settings::hookLog) logger::info("[收钩 #{}] 回收音 {:.3f} s", s.serial, time);
+        }
+    }
+
+    Shot Preview(RE::PlayerCharacter* player)
+    {
+        Shot s{};
+        Plan(player, HookTarget::Select(player, {}), s);
+        return s;
     }
 
     void Tick()
@@ -322,8 +363,8 @@ namespace HookAim
         if (!Get(s)) {
             return;
         }
-        if (s.fired) return;
         const float t = std::chrono::duration<float>(Clock::now() - s.start).count();
+        if (s.fired) return Retract(s, t);
         if (t < s.launch) return;
         {
             std::lock_guard l(g_lock);
@@ -341,15 +382,19 @@ namespace HookAim
         }
         HookTarget::CheckToken(player, s.serial, ts.cooldownAtCast);
 
-        const auto origin = Origin(player, s.serial);
-        const bool locked = ts.target && (ts.pull || Settings::heavySnap || ts.airborne);
-        RE::NiPoint3 anchor{};
-        if (locked) {
-            anchor = ts.target->GetPosition();
-            anchor.z += HookDrag::Height(ts.target.get());
-        }
         Shot traj = s;
-        HookTrajectory::Trace(player, origin, traj, ts.airborne, locked ? &anchor : nullptr);
+        const bool locked = Plan(player, ts, traj);
+        const auto anchor = traj.anchor;
+        if (traj.ground) {
+            const auto delta = anchor - player->GetPosition();
+            const float distance = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+            const auto schedule = HookRange::Schedule(ts.pull, traj.hit, distance, Settings::range,
+                traj.launch + traj.tEnd, s.release, s.back);
+            traj.release = schedule.release;
+            traj.back = schedule.back;
+            if (Settings::hookLog) logger::info("[收钩 #{}] {} 松钩 {:.3f} s，收纳 {:.3f} s",
+                s.serial, ts.pull ? "拉敌" : locked ? "锁定自拉" : "自由", traj.release, traj.back);
+        }
         {
             std::lock_guard l(g_lock);
             if (!g_cast.Current(s.serial)) return;
@@ -372,7 +417,7 @@ namespace HookAim
         // 直接钩角色要等本发的命中回执。按场景射线驱动的自拉仍看真实的场景碰撞，不要求角色回执。
         if (locked) {
             HookDrag::Schedule(traj, ts.target.get(), g_dragSpell, ts.pull, ts.airborne);
-        } else if (!ts.pull && (ts.airborne || ts.target)) {
+        } else if (!ts.pull && !s.fallback) {
             HookPull::Begin(player, traj, ts.airborne);
         }
         // 破防自身不造成伤害。目标已闪开时不得远程施加破防。
@@ -381,8 +426,17 @@ namespace HookAim
         }
         {
             std::lock_guard l(g_lock);
-            if (g_cast.Current(s.serial)) g_published = std::move(traj);
+            if (!g_cast.Current(s.serial)) return;
+            auto& shot = g_cast.shot;
+            shot.freeGround = traj.freeGround;
+            shot.ground = traj.ground;
+            shot.hit = traj.hit;
+            shot.release = traj.release;
+            shot.back = traj.back;
+            g_published = std::move(traj);
         }
+        if (!ts.airborne && !s.fallback)
+            HookControls::Ground(s.serial, locked, ts.pull);
     }
 
     bool GetTrajectory(std::uint32_t a_serial, Shot& a_out)
@@ -403,6 +457,7 @@ namespace HookAim
     void YieldToPile()
     {
         // 分发结束事件可能回到动画监听器。不能持有瞄准锁，也不能提前清掉本发的序号。
+        HookControls::ClearWindow();
         HookContact::CloseSweep();
         g_target = {};
         g_break = {};

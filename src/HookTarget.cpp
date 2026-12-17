@@ -64,6 +64,54 @@ namespace HookTarget
             g_lockMarkSpell ? "OK" : "无", g_airCastSpell ? "OK" : "无");
     }
 
+    // 预览只读取锁定、质量、格挡和视线。序号为零时不写标记、停招或记录每帧日志。
+    State Select(RE::PlayerCharacter* player, State st)
+    {
+        const auto a_serial = st.serial;
+        auto skip = [&](const char* reason) {
+            if (a_serial && Settings::hookLog) logger::info("[钩爪 #{}] 目标解析跳过：{}", a_serial, reason);
+            return st;
+        };
+        if (!Settings::targetPull) return skip("bTargetPull=0");
+        if (!g_tdm) return skip("TDM 接口不可用");
+        if (!g_tdm->GetTargetLockState()) return skip("未锁定目标");
+        auto ptr = g_tdm->GetCurrentTarget().get();
+        RE::Actor* target = ptr.get();
+        if (!target || target == player || target->IsDead(true)) return skip("目标无效 / 已死");
+
+        const auto pp = player->GetPosition(), tp = target->GetPosition();
+        const RE::NiPoint3 flat{ tp.x - pp.x, tp.y - pp.y, 0.0f };
+        const float distance = flat.Length();
+        if (distance > Settings::targetMaxRange) return skip("超出 fTargetMaxRange");
+        bool los = false;
+        if (!player->HasLineOfSight(target, los) || !los) return skip("无视线 LOS");
+        float mass = 999.0f;
+        if (auto* av = target->AsActorValueOwner()) {
+            mass = av->GetActorValue(RE::ActorValue::kMass);
+        }
+        st.target = ptr;
+        st.pull = mass <= Settings::targetMassLimit;
+        // 定稿：空中不设计拉人分支，一律统一自拉（不分质量 / 格挡）。
+        if (st.airborne && st.pull) {
+            st.pull = false;
+            if (a_serial && Settings::hookLog) {
+                logger::info("[钩爪 #{}] 空中施放：不拉人，统一按钩点水平自拉", a_serial);
+            }
+        }
+        // 格挡中的目标不会被拉近，按重目标自拉处理（原版：破坏防御力量可观，但拉不动）
+        if (st.pull && target->IsBlocking()) {
+            st.pull = false;
+            if (a_serial && Settings::hookLog) {
+                logger::info("[钩爪 #{}] 目标格挡中，不拉拽，按锁定自拉处理", a_serial);
+            }
+        }
+        if (a_serial && Settings::hookLog) {
+            logger::info("[钩爪 #{}] 锁定目标：质量 {:.1f}，距离 {:.0f}，{}", a_serial, mass, distance,
+                st.pull ? "拉目标（原地动作）" : "锁定自拉（按钩点驱动）");
+        }
+        return st;
+    }
+
     State Resolve(std::uint32_t a_serial, HookAim::Clock::time_point cast)
     {
         State st;
@@ -94,52 +142,12 @@ namespace HookTarget
         }
         if (!HookAim::IsPending(a_serial)) return st;
 
-        auto skip = [&](const char* reason) {
-            if (Settings::hookLog) logger::info("[钩爪 #{}] 目标解析跳过：{}", a_serial, reason);
-            return st;
-        };
-        if (!Settings::targetPull) return skip("bTargetPull=0");
-        if (!g_tdm) return skip("TDM 接口不可用");
-        if (!g_tdm->GetTargetLockState()) return skip("未锁定目标");
-        auto ptr = g_tdm->GetCurrentTarget().get();
-        RE::Actor* target = ptr.get();
-        if (!target || target == player || target->IsDead(true)) return skip("目标无效 / 已死");
-
-        const auto pp = player->GetPosition(), tp = target->GetPosition();
-        const RE::NiPoint3 flat{ tp.x - pp.x, tp.y - pp.y, 0.0f };
-        const float distance = flat.Length();
-        if (distance > Settings::targetMaxRange) return skip("超出 fTargetMaxRange");
-        bool los = false;
-        if (!player->HasLineOfSight(target, los) || !los) return skip("无视线 LOS");
-        float mass = 999.0f;
-        if (auto* av = target->AsActorValueOwner()) {
-            mass = av->GetActorValue(RE::ActorValue::kMass);
-        }
-        st.target = ptr;
-        st.pull = mass <= Settings::targetMassLimit;
-        // 定稿：空中不设计拉人分支，一律统一自拉（不分质量 / 格挡）。
-        if (st.airborne && st.pull) {
-            st.pull = false;
-            if (Settings::hookLog) {
-                logger::info("[钩爪 #{}] 空中施放：不拉人，统一按钩点水平自拉", a_serial);
-            }
-        }
-        // 格挡中的目标不会被拉近，按重目标自拉处理（原版：破坏防御力量可观，但拉不动）
-        if (st.pull && target->IsBlocking()) {
-            st.pull = false;
-            if (Settings::hookLog) {
-                logger::info("[钩爪 #{}] 目标格挡中，不拉拽，按锁定自拉处理", a_serial);
-            }
-        }
+        st = Select(player, st);
         // 只有仍是最新一发才施放标记：旧发的延迟任务不会给新发挂上标记
         if (HookAim::IsPending(a_serial)) {
             auto* marker = st.pull ? g_markSpell : g_lockMarkSpell;
             auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant);
             if (marker && caster) caster->CastSpellImmediate(marker, false, player, 1.f, false, 0.f, player);
-        }
-        if (Settings::hookLog) {
-            logger::info("[钩爪 #{}] 锁定目标：质量 {:.1f}，距离 {:.0f}，{}", a_serial, mass, distance,
-                st.pull ? "拉目标（原地动作）" : "锁定自拉（按钩点驱动）");
         }
         return st;
     }

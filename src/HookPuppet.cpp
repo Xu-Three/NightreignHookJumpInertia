@@ -2,6 +2,7 @@
 #include "HookPose.h"
 #include "HookRope.h"
 #include "HookPuppet.h"
+#include "HookControls.h"
 #include "HookSkin.h"
 #include "PileLight.h"
 #include "PileFire.h"
@@ -345,6 +346,7 @@ namespace HookPuppet
             static void thunk()
             {
                 func();
+                HookControls::Tick();
                 HookFacing::Update();   // 3.9.2：锁朝向到时释放
                 HookAim::Tick();        // 4.6.0：出膛回调与平滑牵引独立于木偶实例
                 HookSkin::Begin();

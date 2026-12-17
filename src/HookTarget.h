@@ -15,6 +15,7 @@ namespace HookTarget
     };
 
     void OnDataLoaded(RE::TESDataHandler* data);
+    State Select(RE::PlayerCharacter* player, State state);
     State Resolve(std::uint32_t serial, HookAim::Clock::time_point cast);
     void CheckToken(RE::PlayerCharacter* player, std::uint32_t serial, bool cooldownAtCast);
 }

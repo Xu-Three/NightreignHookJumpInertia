@@ -7,6 +7,7 @@ namespace HookFacing
     void Acquire(std::uint32_t serial);
     void OnGraphEvent(std::string_view tag);
     void YieldToPile();
+    void YieldToAttack();
     void OnGameLoaded();
     void Update();
     void FaceYaw(float yaw);
