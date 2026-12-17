@@ -105,7 +105,7 @@ namespace HookHotkey
             waitFrames = 0;
             const auto h = hold;
             hold = {};
-            if (h.raised) HookSight::End(player);
+            auto sight = h.raised ? HookSight::End(player) : HookAim::Shot{};
             if (Settings::hookLog) logger::info("[预瞄] 松开槽 {}，按住 {} ms，{}，{}",
                 h.slot + 1, std::chrono::duration_cast<std::chrono::milliseconds>(now - h.start).count(),
                 h.raised ? "瞄准" : "快发", pay == forms.second ? "追加" : pay == forms.first ? "首发" : "拒绝");
@@ -115,7 +115,7 @@ namespace HookHotkey
             if (pay == forms.first || pay == forms.second) {
                 last = now;
                 cast(forms.art);
-                HookAim::SightNext(h.raised);
+                HookAim::SightNext(std::move(sight));
                 cast(forms.fire);
             }
             cast(pay);

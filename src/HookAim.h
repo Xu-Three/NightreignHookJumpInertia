@@ -37,7 +37,7 @@ namespace HookAim
         const float u = std::clamp((z - .35f) / .40f, 0.f, 1.f);
         return .36f - .18f * u * u * (3.f - 2.f * u);
     }
-    void SightNext(bool raised);
+    void SightNext(Shot preview);
     Shot Preview(RE::PlayerCharacter* player);
     void YieldToPile();      // 桩柱成功起手后结束本发
     void OnDataLoaded();     // 查找标记，注册效果施加事件

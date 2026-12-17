@@ -125,12 +125,50 @@ namespace HookTrajectory
             }
             return airMaxFall;
         }
+
+        // 以松手前最后一帧为准。只保留世界坐标，出膛时从真实爪口逐段重测遮挡和支撑。
+        // 红叉不补拉。蓝圈对应的物体移开也会落空，不用过期的坐标制造钩点。
+        void Released(RE::PlayerCharacter* player, HookAim::Shot& shot)
+        {
+            auto& path = shot.path;
+            const bool blue = shot.hit;
+            shot.hit = false;
+            const auto was = path[1].p - path[0].p;
+            const auto now = path[1].p - shot.origin;
+            const bool passed = was.x * now.x + was.y * now.y < 0.f;
+            path[0].p = shot.origin;
+            const float change = now.Length() / Settings::speed - path[1].t;
+            int layer = -1;
+            for (std::size_t i = 1; i < path.size(); ++i) {
+                auto& next = path[i];
+                const auto& prev = path[i - 1];
+                next.t = (std::max)(prev.t + .001f, next.t + change);
+                const auto end = next.p + Normalize(next.p - prev.p) * (blue && i + 1 == path.size() ? 3.f : 0.f);
+                const auto hit = Raycast(player, prev.p, end);
+                if (!hit.hit) continue;
+                next.p = hit.point;
+                next.t = prev.t + (next.t - prev.t) * hit.fraction;
+                shot.hit = blue && !passed;
+                layer = hit.layer;
+                path.resize(i + 1);
+                break;
+            }
+            shot.anchor = path.back().p;
+            shot.tEnd = path.back().t = (std::max)(.02f, path.back().t);
+            if (Settings::hookLog) {
+                logger::info("[钩爪 #{}] 松手轨迹{} 世界 {:.0f},{:.0f},{:.0f}，碰撞层 {}，射线 {} 次",
+                    shot.serial, shot.hit ? "蓝" : "红", shot.anchor.x, shot.anchor.y, shot.anchor.z,
+                    layer, path.size() - 1);
+            }
+        }
     }
 
     void Trace(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_origin, HookAim::Shot& a_io,
         bool airborne, const RE::NiPoint3* lockedAnchor)
     {
         a_io.origin = a_origin;
+        if (!airborne && !lockedAnchor && a_io.freeGround && a_io.sight && a_io.path.size() > 1)
+            return Released(a_player, a_io);
         a_io.path.clear();
         if (lockedAnchor) {
             Snap(a_origin, a_io, airborne, *lockedAnchor);

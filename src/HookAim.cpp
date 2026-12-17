@@ -23,6 +23,7 @@ namespace HookAim
         std::mutex         g_lock;
         Cast               g_cast;
         Clock::time_point  g_sightUntil{};
+        Shot               g_sight;  // 只有坐标与时刻，不跨帧持有场景节点
         HookTarget::State  g_target;  // 主线程写入和消费，按序号交接
         RE::SpellItem*          g_dragSpell = nullptr;   // EldenSkyrim.esp:00B907 RimImpact_Drag
         RE::SpellItem*          g_breakAttackSpell = nullptr; // 000D71（Self，给玩家）
@@ -72,7 +73,8 @@ namespace HookAim
         {
             std::lock_guard l(g_lock);
             const auto serial = g_cast.Begin(eventTime, Settings::pullLaunch, Settings::pullRelease, Settings::pullBack);
-            g_cast.shot.sight = eventTime < g_sightUntil;
+            g_cast.shot.sight = g_sight.sight && eventTime < g_sightUntil;
+            g_sight.serial = g_cast.shot.sight ? serial : 0;
             g_sightUntil = {};
             g_published = {};
             g_dragCancel = true;
@@ -200,6 +202,7 @@ namespace HookAim
         {
             std::lock_guard l(g_lock);
             g_cast.Reset();
+            g_sight = {};
             g_sightUntil = {};
             g_published = {};
             g_dragCancel = false;
@@ -348,10 +351,15 @@ namespace HookAim
         }
     }
 
-    void SightNext(bool raised)
+    void SightNext(Shot preview)
     {
+        if (Settings::castTiming && preview.freeGround) {
+            logger::info("[预瞄] 松手{} 世界 {:.0f},{:.0f},{:.0f}", preview.hit ? "蓝" : "红",
+                         preview.anchor.x, preview.anchor.y, preview.anchor.z);
+        }
         std::lock_guard lock(g_lock);
-        g_sightUntil = raised ? Clock::now() + std::chrono::milliseconds(200) : Clock::time_point{};
+        g_sight = std::move(preview);
+        g_sightUntil = Clock::now() + std::chrono::milliseconds(200);
     }
 
     Shot Preview(RE::PlayerCharacter* player)
@@ -384,6 +392,12 @@ namespace HookAim
             if (!HookContact::AlignLaunch(s.serial, t, s.launch)) return;
             g_cast.shot.launch = s.launch;
             g_cast.shot.fired = true;
+            if (g_sight.serial == s.serial && g_sight.freeGround) {
+                s.freeGround = true;
+                s.hit = g_sight.hit;
+                s.path = std::move(g_sight.path);
+                g_sight = {};
+            }
         }
         auto ts = std::exchange(g_target, HookTarget::State{});
         if (ts.serial != s.serial) ts = {};
@@ -394,7 +408,9 @@ namespace HookAim
         }
         HookTarget::CheckToken(player, s.serial, ts.cooldownAtCast);
 
-        Shot traj = s;
+        auto& traj = s;
+        const auto serial = s.serial;
+        const bool groundBranch = !ts.airborne && !s.fallback;
         const bool locked = Plan(player, ts, traj);
         const auto anchor = traj.anchor;
         if (traj.ground) {
@@ -447,8 +463,7 @@ namespace HookAim
             shot.back = traj.back;
             g_published = std::move(traj);
         }
-        if (!ts.airborne && !s.fallback)
-            HookControls::Ground(s.serial, locked, ts.pull);
+        if (groundBranch) HookControls::Ground(serial, locked, ts.pull);
     }
 
     bool GetTrajectory(std::uint32_t a_serial, Shot& a_out)

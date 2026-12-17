@@ -229,7 +229,8 @@ namespace HookControls
     // 动画线程只发信号。图变量、菜单与输入在主线程处理。
     void Event(std::string_view tag)
     {
-        if (Settings::castTiming) {
+        if (Settings::castTiming && (tag == "attackStop" || tag == "BFCO_AttackNorStart" ||
+            tag == "Bfco_AttackStartFX" || tag == "preHitFrame" || tag == "weaponSwing")) {
             const auto from = diagnosticStart.load();
             if (from) {
                 const auto dt = Clock::now() - Clock::time_point{ Clock::duration{ from } };

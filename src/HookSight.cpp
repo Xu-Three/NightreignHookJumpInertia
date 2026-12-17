@@ -10,6 +10,7 @@ namespace HookSight
         RE::NiPointer<RE::NiNode> arm;
         bool visible{};
         int color = -1;
+        HookAim::Shot frame;
         std::atomic<unsigned> epoch{};
 
         // 准星有深色轮廓。有效时圆心一点，落空时打叉，在同色背景上也能看出区别。
@@ -131,7 +132,7 @@ namespace HookSight
 
     void Draw(RE::PlayerCharacter* player)
     {
-        const auto shot = HookAim::Preview(player);
+        auto shot = HookAim::Preview(player);
         float x = .5f, y = shot.cursorY;
         auto* cam = RE::PlayerCamera::GetSingleton();
         if (shot.hit && cam && cam->cameraRoot) {
@@ -152,16 +153,20 @@ namespace HookSight
                 shot.hit ? "蓝" : "红", shot.anchor.x, shot.anchor.y, shot.anchor.z, x, y);
         }
         Show(true, shot.hit, x, y);
+        frame = std::move(shot);
     }
 
-    void End(RE::PlayerCharacter* player)
+    HookAim::Shot End(RE::PlayerCharacter* player)
     {
+        auto released = std::move(frame);
         Reset();
         if (player && player->Get3D(false)) player->NotifyAnimationGraph("NWS_HookSightEnd");
+        return released;
     }
 
     void Reset()
     {
+        frame = {};
         Show(false);
         Detach();
     }
