@@ -13,16 +13,16 @@ namespace HookSight
         std::atomic<unsigned> epoch{};
 
         // 准星有深色轮廓。有效时圆心一点，落空时打叉，在同色背景上也能看出区别。
-        void Paint(Value& clip, bool hit)
+        bool Paint(Value& clip, bool hit)
         {
-            clip.Invoke("clear");
+            bool ok = clip.Invoke("clear");
             auto line = [&](float x, float y, float endX, float endY) {
-                clip.Invoke("moveTo", std::array<Value, 2>{ x, y });
-                clip.Invoke("lineTo", std::array<Value, 2>{ endX, endY });
+                ok &= clip.Invoke("moveTo", std::array<Value, 2>{ x, y });
+                ok &= clip.Invoke("lineTo", std::array<Value, 2>{ endX, endY });
             };
             for (bool edge : { true, false }) {
                 const int rgb = edge ? 0x081622 : hit ? 0x42C4FF : 0xFF514D;
-                clip.Invoke("lineStyle", std::array<Value, 3>{ edge ? 4.25 : 2.15, rgb, edge ? 85 : 100 });
+                ok &= clip.Invoke("lineStyle", std::array<Value, 3>{ edge ? 4.25 : 2.15, rgb, edge ? 85 : 100 });
                 constexpr float step = 3.14159265f / 16.f;
                 for (int i = 0; i < 32; ++i) {
                     if (i % 8 == 0 || i % 8 == 7) continue;
@@ -40,6 +40,7 @@ namespace HookSight
                     line(-4.f, 4.f, 4.f, -4.f);
                 }
             }
+            return ok;
         }
 
         void Show(bool show, bool hit = false, float x = .5f, float y = .5f)
@@ -64,15 +65,32 @@ namespace HookSight
                 }
                 if (!exists && !root.CreateEmptyMovieClip(&clip, clipName, 29061)) return;
                 Value previous;
-                if (!exists || !clip.GetMember("nwsHit", &previous) || !previous.IsBool() || previous.GetBool() != hit) {
-                    Paint(clip, hit);
+                const bool repaint = !exists || !clip.GetMember("nwsHit", &previous) || !previous.IsBool() || previous.GetBool() != hit;
+                bool drawn = false;
+                if (repaint) {
+                    drawn = Paint(clip, hit);
                     clip.SetMember("nwsHit", Value(hit));
-                    if (Settings::hookLog) logger::info("[预瞄] HUD 绘制 {}", hit ? "蓝" : "红");
                 }
-                auto frame = view->GetVisibleFrameRect();
+                const auto frame = view->GetVisibleFrameRect();
+                const auto* movie = view->GetMovieDef();
+                const float width = movie ? movie->GetWidth() : 1280.f;
+                const float height = movie ? movie->GetHeight() : 720.f;
+                const float unit = frame.right - frame.left > width * 8.f ? .05f : 1.f;
                 Value::DisplayInfo di(true);
-                di.SetPosition(frame.left + (frame.right - frame.left) * x, frame.top + (frame.bottom - frame.top) * y);
-                clip.SetDisplayInfo(di);
+                di.SetPosition((frame.left + (frame.right - frame.left) * x) * unit,
+                    (frame.top + (frame.bottom - frame.top) * y) * unit);
+                const bool placed = clip.SetDisplayInfo(di);
+                if (repaint && Settings::hookLog) {
+                    Value::DisplayInfo actual, parent;
+                    Value size;
+                    clip.GetDisplayInfo(&actual);
+                    root.GetDisplayInfo(&parent);
+                    clip.GetMember("_width", &size);
+                    logger::info("[预瞄] HUD {} 绘制 {} 定位 {} 坐标 {:.1f},{:.1f} 宽 {:.0f} 画布 {:.0f}x{:.0f} 框 {:.0f},{:.0f},{:.0f},{:.0f} 显示 {}/{}/{} 透明度 {:.0f}/{:.0f}",
+                        hit ? "蓝" : "红", drawn, placed, actual.GetX(), actual.GetY(),
+                        size.IsNumber() ? size.GetNumber() : -1., width, height, frame.left, frame.top, frame.right, frame.bottom,
+                        view->GetVisible(), parent.GetVisible(), actual.GetVisible(), parent.GetAlpha(), actual.GetAlpha());
+                }
             });
         }
 

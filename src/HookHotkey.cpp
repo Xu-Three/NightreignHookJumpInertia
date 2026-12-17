@@ -31,6 +31,7 @@ namespace HookHotkey
         std::atomic<bool> interrupt{};
         int suppressed = -1;
         Clock::time_point last{};
+        unsigned waitFrames{};
 
         bool Valid(int slot, Player* player)
         {
@@ -77,6 +78,7 @@ namespace HookHotkey
         void Cancel(Player* player, const char* why)
         {
             if (hold.code < 0) return;
+            waitFrames = 0;
             const bool raised = hold.raised;
             hold = {};
             if (raised) HookSight::End(player);
@@ -94,6 +96,17 @@ namespace HookHotkey
                 return Cancel(player, "追加过期或连按");
             auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant);
             if (!caster) return Cancel(player, "施法器不可用");
+            // 追加与第一发同为冲刺重击。先退出旧状态，否则 PlayIdle 会被同一状态吞掉。
+            if (pay == forms.second && !waitFrames && hold.prior && now - last < 3200ms) {
+                waitFrames = 1;
+                if (hold.raised) {
+                    HookSight::End(player);
+                    hold.raised = false;
+                }
+                player->NotifyAnimationGraph(RE::BSFixedString("attackStop"));
+                return;
+            }
+            waitFrames = 0;
             const auto h = hold;
             hold = {};
             if (h.raised) HookSight::End(player);
@@ -176,6 +189,10 @@ namespace HookHotkey
         auto* player = Player::GetSingleton();
         if (interrupt || !Ready(player) || hold.prior != HookAim::CurrentSerial() || HookPull::IsInAir())
             return Cancel(player, "中断");
+        if (waitFrames) {
+            if (++waitFrames >= 3) Fire(player);
+            return;
+        }
         const auto elapsed = Clock::now() - hold.start;
         if (elapsed < 155ms) return;
         if (!hold.raised) {
@@ -190,6 +207,7 @@ namespace HookHotkey
         interrupt = false;
         hold = {};
         last = {};
+        waitFrames = 0;
         suppressed = -1;
         HookSight::Reset();
     }

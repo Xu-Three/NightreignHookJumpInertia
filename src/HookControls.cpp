@@ -19,7 +19,7 @@ namespace HookControls
             Clock::time_point from{};
         };
         Window window;
-        std::atomic<bool> opened{}, closed{}, takeover{};
+        std::atomic<bool> opened{}, closed{}, takeover{}, aborted{};
         bool attached{}, bfco{};
         int powerKey = -1, evadeKey = -1;
         int consuming = -1;
@@ -29,6 +29,10 @@ namespace HookControls
             std::uint32_t serial{};
             bool power{};
             Clock::time_point at{};
+            RE::TESIdleForm* idle{};
+            RE::FormID weapon{};
+            unsigned frames{};
+            bool sent{};
         } attack;
 
         void Attached(bool value)
@@ -65,20 +69,24 @@ namespace HookControls
             if (power && player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kStamina) <= 0.f)
                 return false;
 
-            // 仅接管真实开窗后的新按下。不向框架重放已吞的按键，也不替玩家开启冲刺。
-            const auto request = Attack{ window.serial, power, Clock::now() };
+            // 和普通冲刺使用同一 ATKE。图事件只切动作，走游戏攻击入口才能一并设置攻击资料。
+            const bool two = weapon->IsTwoHandedSword() || weapon->IsTwoHandedAxe();
+            const RE::FormID form = !power ? (two ? 0x1038BF : 0xF0A3E) :
+                bfco ? 0xEC3CC : weapon->IsTwoHandedSword() ? 0xEC3CF :
+                weapon->IsTwoHandedAxe() ? 0xEC3CE : 0xEC3CC;
+            auto* idle = RE::TESForm::LookupByID<RE::TESIdleForm>(form);
+            if (!idle || idle->animEventName.empty() || !player->GetActorRuntimeData().currentProcess)
+                return false;
+
+            // 先让动作图处理停止事件。同帧发攻击会与旧重击竞争，轻击被丢弃。
+            const auto request = Attack{ window.serial, power, Clock::now(), idle, weapon->GetFormID() };
             ClearWindow();
             attack = request;
-            takeover = false;
+            aborted = takeover = false;
             consuming = code;
             if (Settings::hookLog) logger::info("[冲刺派生 #{}] {}，键 {}，武器 {:08X}",
                 attack.serial, power ? "重击" : "轻击", code, weapon->GetFormID());
             player->NotifyAnimationGraph(RE::BSFixedString("attackStop"));
-            const char* name = !power ? "attackStartSprint" :
-                weapon->IsTwoHandedSword() ? "attackPowerStart_2HMSprint" :
-                weapon->IsTwoHandedAxe() ? "attackPowerStart_2HWSprint" : "attackPowerStart_Sprint";
-            const bool sent = player->NotifyAnimationGraph(RE::BSFixedString(name));
-            if (Settings::hookLog) logger::info("[冲刺派生 #{}] {} 图接收 {}", attack.serial, name, sent);
             return true;
         }
 
@@ -107,6 +115,8 @@ namespace HookControls
             if (HookHotkey::Button(player, key, code, action, evade || code == powerKey)) return true;
             if (!key->IsDown()) return false;
             if (evade || action == "Ready Weapon") closed = true;
+            if (attack.serial && (evade || action == "Ready Weapon" || action == "Jump" ||
+                action == "Left Attack/Block" || action.starts_with("Hotkey"))) aborted = true;
             return Request(player, code, action);
         }
 
@@ -140,9 +150,28 @@ namespace HookControls
         void UpdateAttack()
         {
             if (!attack.serial) return;
-            if (attack.serial != HookAim::CurrentSerial() || Clock::now() - attack.at > 350ms) {
+            if (aborted || attack.serial != HookAim::CurrentSerial() || Clock::now() - attack.at > 350ms) {
                 if (Settings::hookLog) logger::info("[冲刺派生 #{}] 未收到接管，放弃", attack.serial);
                 attack = {};
+            } else if (!attack.sent) {
+                auto* player = Player::GetSingleton();
+                auto* weapon = player ? player->GetEquippedObject(false) : nullptr;
+                auto* process = player ? player->GetActorRuntimeData().currentProcess : nullptr;
+                if (!process || !weapon || weapon->GetFormID() != attack.weapon ||
+                    !HookHotkey::Ready(player) || HookPull::IsInAir() ||
+                    !player->AsMagicTarget()->HasMagicEffect(marker) ||
+                    HookContact::Interrupted(attack.serial)) {
+                    attack = {};
+                    return;
+                }
+                if (++attack.frames < 2) return;
+                attack.sent = true;
+                takeover = false;
+                const auto action = attack.power ? RE::DEFAULT_OBJECT::kActionRightPowerAttack :
+                                                   RE::DEFAULT_OBJECT::kActionRightAttack;
+                const bool ok = process->SetupSpecialIdle(player, action, attack.idle, true, false, nullptr);
+                if (Settings::hookLog) logger::info("[冲刺派生 #{}] {} 攻击请求 {}",
+                    attack.serial, attack.idle->animEventName.c_str(), ok);
             } else if (takeover.exchange(false)) {
                 HookPull::End("冲刺派生");
                 HookFacing::YieldToAttack();
@@ -190,7 +219,10 @@ namespace HookControls
         const bool cancel = tag == "staggerStart" || tag.find("StaggerInitiateOpen") != tag.npos ||
             tag == "TKDodgeForward" || tag == "TKDodgeBack" || tag == "TKDodgeLeft" || tag == "TKDodgeRight" ||
             tag == "weaponSheathe" || tag == "JumpFall" || tag == "NWS_HookJumpGo";
-        if (cancel) HookHotkey::Interrupt();
+        if (cancel) {
+            aborted = true;
+            HookHotkey::Interrupt();
+        }
         if (cancel || tag == "NWS_HookBranchClose" || tag == "attackStop" ||
             tag == "ADTF_Reapply_attackStart" || tag == "ADTF_Reapply_attackPowerStartInPlace")
             closed = true;
@@ -219,7 +251,7 @@ namespace HookControls
     {
         window = {};
         attack = {};
-        opened = closed = takeover = false;
+        opened = closed = takeover = aborted = false;
         attached = false;
         consuming = -1;
         HookHotkey::Reset();
