@@ -21,6 +21,9 @@ namespace HookControls
         Window window;
         std::atomic<bool> opened{}, closed{}, takeover{}, aborted{};
         bool attached{}, bfco{};
+        std::atomic<bool> mcoWindow{};
+        int modifier = -1, dualModifier = -1, dualKey = -1;
+        bool held{}, dualHeld{};
         int powerKey = -1, evadeKey = -1;
         int consuming = -1;
         RE::EffectSetting* marker{};
@@ -48,7 +51,10 @@ namespace HookControls
 
         bool Request(Player* player, int code, std::string_view action)
         {
-            const bool power = code == powerKey && powerKey >= 0;
+            // MCO 只按该剪辑自己的开窗接管。没有独立重击映射时保留原有格挡和长按。
+            if (!bfco && !mcoWindow) return false;
+            if (!bfco && code == dualKey && (dualModifier < 2 || dualHeld)) return false;
+            const bool power = code == powerKey && powerKey >= 0 && (modifier < 2 || held);
             auto* controls = RE::ControlMap::GetSingleton();
             const bool light = action == "Right Attack/Block" || (action.empty() && controls && code < 512 &&
                 controls->GetMappedKey("Right Attack/Block", code < 256 ? Device::kKeyboard : Device::kMouse)
@@ -59,7 +65,7 @@ namespace HookControls
                     HookPull::IsInAir(), marker && player->AsMagicTarget()->HasMagicEffect(marker));
                 spdlog::default_logger()->flush();
             }
-            if (!bfco || !window.serial || !window.opened || closed || attack.serial ||
+            if (!window.serial || !window.opened || closed || attack.serial ||
                 (!power && !light) ||
                 HookAim::CurrentSerial() != window.serial || !HookHotkey::Ready(player) ||
                 HookPull::IsInAir() || !marker || !player->AsMagicTarget()->HasMagicEffect(marker)) return false;
@@ -69,12 +75,11 @@ namespace HookControls
             if (power && player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kStamina) <= 0.f)
                 return false;
 
-            // 和普通冲刺使用同一 ATKE。图事件只切动作，走游戏攻击入口才能一并设置攻击资料。
-            const bool two = weapon->IsTwoHandedSword() || weapon->IsTwoHandedAxe();
-            const RE::FormID form = !power ? (two ? 0x1038BF : 0xF0A3E) :
-                bfco ? 0xEC3CC : weapon->IsTwoHandedSword() ? 0xEC3CF :
-                weapon->IsTwoHandedAxe() ? 0xEC3CE : 0xEC3CC;
-            auto* idle = RE::TESForm::LookupByID<RE::TESIdleForm>(form);
+            // 使用专属 IDLE 指向游戏的冲刺攻击事件。仅本发可用，不给角色伪造冲刺状态或添加特技。
+            const RE::FormID form = !power ? 0xBA0 : bfco ? 0xBA1 :
+                weapon->IsTwoHandedSword() ? 0xBA2 : weapon->IsTwoHandedAxe() ? 0xBA3 : 0xBA1;
+            auto* data = RE::TESDataHandler::GetSingleton();
+            auto* idle = data ? data->LookupForm<RE::TESIdleForm>(form, Settings::plugin) : nullptr;
             if (!idle || idle->animEventName.empty() || !player->GetActorRuntimeData().currentProcess)
                 return false;
 
@@ -96,6 +101,8 @@ namespace HookControls
             if (device != Device::kKeyboard && device != Device::kMouse && device != Device::kGamepad) return false;
             const auto id = key->GetIDCode();
             const int code = static_cast<int>(id) + (device == Device::kKeyboard ? 0 : device == Device::kMouse ? 256 : 512);
+            if (code == modifier) held = key->IsPressed();
+            if (code == dualModifier) dualHeld = key->IsPressed();
             if (consuming == code && !key->IsDown()) {
                 if (!key->IsPressed()) consuming = -1;
                 return true;
@@ -201,12 +208,13 @@ namespace HookControls
     void ClearWindow()
     {
         window = {};
-        closed = opened = false;
+        mcoWindow = closed = opened = false;
         Attached(false);
     }
 
     void Ground(std::uint32_t serial, bool locked, bool enemy)
     {
+        mcoWindow = false;
         window = { serial, locked, enemy, false, false, Clock::now() };
     }
 
@@ -214,7 +222,10 @@ namespace HookControls
     void Event(std::string_view tag)
     {
         if (tag == "NWS_HookBranchOpen") opened = true;
-        if (tag == "Bfco_AttackStartFX" || tag == "BFCO_AttackNorStart" || tag == "weaponSwing")
+        if (tag == "MCO_WinOpen" || tag == "MCO_PowerWinOpen") mcoWindow = true;
+        if (tag == "MCO_WinClose" || tag == "MCO_PowerWinClose") mcoWindow = false;
+        if (tag == "Bfco_AttackStartFX" || tag == "BFCO_AttackNorStart" ||
+            tag == "MCO_AttackStart" || tag == "preHitFrame" || tag == "weaponSwing")
             takeover = true;
         const bool cancel = tag == "staggerStart" || tag.find("StaggerInitiateOpen") != tag.npos ||
             tag == "TKDodgeForward" || tag == "TKDodgeBack" || tag == "TKDodgeLeft" || tag == "TKDodgeRight" ||
@@ -251,12 +262,27 @@ namespace HookControls
     {
         window = {};
         attack = {};
-        opened = closed = takeover = aborted = false;
+        mcoWindow = opened = closed = takeover = aborted = false;
         attached = false;
         consuming = -1;
         HookHotkey::Reset();
-        powerKey = static_cast<int>(GetPrivateProfileIntA("Controls", "iKeyAttackPowerNUM", -1,
-            "Data\\MCM\\Settings\\SCSI-ACTbfco-Main.ini"));
+        powerKey = modifier = dualKey = dualModifier = -1;
+        held = dualHeld = false;
+        if (bfco) {
+            powerKey = static_cast<int>(GetPrivateProfileIntA("Controls", "iKeyAttackPowerNUM", -1,
+                "Data\\MCM\\Settings\\SCSI-ACTbfco-Main.ini"));
+        } else if (GetModuleHandleA("OneClickPowerAttack.dll")) {
+            // OCPA 的用户设置优先，双持组合键交还给原框架。
+            auto setting = [](const char* section, const char* name, int fallback) {
+                const auto base = GetPrivateProfileIntA(section, name, fallback, "Data\\MCM\\Config\\OCPA\\settings.ini");
+                return static_cast<int>(GetPrivateProfileIntA(section, name, static_cast<int>(base),
+                    "Data\\MCM\\Settings\\OCPA.ini"));
+            };
+            powerKey = setting("General", "iKeycode", 257);
+            modifier = setting("General", "iModifierKey", -1);
+            dualKey = setting("DualAttack", "iKeycode", 257);
+            dualModifier = setting("DualAttack", "iModifierKey", 42);
+        }
         evadeKey = static_cast<int>(GetPrivateProfileIntA("Main", "DodgeHotkey", -1,
             "Data\\SKSE\\Plugins\\TK Dodge RE.ini"));
         if (Settings::hookLog) logger::info("[钩爪] 侧键 {}，闪避 {}", powerKey, evadeKey);

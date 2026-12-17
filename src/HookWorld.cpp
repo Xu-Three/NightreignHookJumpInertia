@@ -29,6 +29,25 @@ namespace HookTrajectory
         return true;
     }
 
+    // 按当前镜头投影反推从画面中心到瞄点的射线偏角。只在地面自由预瞄时避开后脑，
+    // 不改镜头、视野角、短按方向或锁定目标。预览和出膛共用这条射线。
+    void SightRay(const RE::NiPoint3& pos, RE::NiPoint3& fwd)
+    {
+        auto* cam = RE::PlayerCamera::GetSingleton();
+        if (!cam || !cam->cameraRoot) return;
+        const auto& rot = cam->cameraRoot->world.rotate;
+        const RE::NiPoint3 up{ rot.entry[0][2], rot.entry[1][2], rot.entry[2][2] };
+        for (const auto& child : cam->cameraRoot->GetChildren()) {
+            auto* lens = netimmerse_cast<RE::NiCamera*>(child.get());
+            if (!lens) continue;
+            float x{}, y{}, z{};
+            const auto pt = pos + (fwd + up * .1f) * 500.f;
+            if (lens->WorldPtToScreenPt3(pt, x, y, z, .0001f) && y > .52f && y < 1.f)
+                fwd = Normalize(fwd + up * (.1f * (.5f - HookAim::sightY) / (y - .5f)));
+            break;
+        }
+    }
+
     Hit Raycast(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to)
     {
         Hit out;

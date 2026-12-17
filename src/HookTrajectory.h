@@ -14,6 +14,7 @@ namespace HookTrajectory
     };
 
     bool Camera(RE::PlayerCharacter* player, RE::NiPoint3& position, RE::NiPoint3& forward);
+    void SightRay(const RE::NiPoint3& pos, RE::NiPoint3& forward);
     Hit Raycast(RE::PlayerCharacter* player, const RE::NiPoint3& from, const RE::NiPoint3& to);
 
     // 有锁定钩点时不再计算准心。空中位移取水平锚点，爪头路径仍保留高度。

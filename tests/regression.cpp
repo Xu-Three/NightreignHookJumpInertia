@@ -35,6 +35,11 @@ namespace HookTrajectory
         return true;
     }
 
+    void SightRay(const Vec&, Vec& forward)
+    {
+        forward = Normalize(forward + Vec{ 0.f, 0.f, .14f });
+    }
+
     Hit Raycast(RE::PlayerCharacter*, const Vec& from, const Vec& to)
     {
         ++rays;
@@ -133,6 +138,11 @@ namespace
         hitAt = 2;
         HookTrajectory::Trace(&player, origin, shot, false, nullptr);
         assert(cameras == 1 && rays == 2 && shot.hit && shot.path.size() == 2 && Near(shot.anchor.y, 550.f));
+        shot.sight = true;
+        rays = 0;
+        HookTrajectory::Trace(&player, origin, shot, false, nullptr);
+        assert(shot.hit && rays == 2 && shot.anchor.z > origin.z + 5.f);
+        shot.sight = false;
         Settings::dropSteps = 6;
         Settings::dropStepTime = .06f;
         rays = 0;

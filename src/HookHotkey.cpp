@@ -99,10 +99,6 @@ namespace HookHotkey
             // 追加与第一发同为冲刺重击。先退出旧状态，否则 PlayIdle 会被同一状态吞掉。
             if (pay == forms.second && !waitFrames && hold.prior && now - last < 3200ms) {
                 waitFrames = 1;
-                if (hold.raised) {
-                    HookSight::End(player);
-                    hold.raised = false;
-                }
                 player->NotifyAnimationGraph(RE::BSFixedString("attackStop"));
                 return;
             }
@@ -119,6 +115,7 @@ namespace HookHotkey
             if (pay == forms.first || pay == forms.second) {
                 last = now;
                 cast(forms.art);
+                HookAim::SightNext(h.raised);
                 cast(forms.fire);
             }
             cast(pay);

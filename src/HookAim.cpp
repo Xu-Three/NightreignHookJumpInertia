@@ -22,6 +22,7 @@ namespace HookAim
         RE::EffectSetting* g_marker = nullptr;
         std::mutex         g_lock;
         Cast               g_cast;
+        Clock::time_point  g_sightUntil{};
         HookTarget::State  g_target;  // 主线程写入和消费，按序号交接
         RE::SpellItem*          g_dragSpell = nullptr;   // EldenSkyrim.esp:00B907 RimImpact_Drag
         RE::SpellItem*          g_breakAttackSpell = nullptr; // 000D71（Self，给玩家）
@@ -71,6 +72,8 @@ namespace HookAim
         {
             std::lock_guard l(g_lock);
             const auto serial = g_cast.Begin(eventTime, Settings::pullLaunch, Settings::pullRelease, Settings::pullBack);
+            g_cast.shot.sight = eventTime < g_sightUntil;
+            g_sightUntil = {};
             g_published = {};
             g_dragCancel = true;
             HookPull::OnCast();
@@ -197,6 +200,7 @@ namespace HookAim
         {
             std::lock_guard l(g_lock);
             g_cast.Reset();
+            g_sightUntil = {};
             g_published = {};
             g_dragCancel = false;
         }
@@ -344,9 +348,16 @@ namespace HookAim
         }
     }
 
+    void SightNext(bool raised)
+    {
+        std::lock_guard lock(g_lock);
+        g_sightUntil = raised ? Clock::now() + std::chrono::milliseconds(200) : Clock::time_point{};
+    }
+
     Shot Preview(RE::PlayerCharacter* player)
     {
         Shot s{};
+        s.sight = true;
         Plan(player, HookTarget::Select(player, {}), s);
         return s;
     }

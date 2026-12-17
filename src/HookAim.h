@@ -26,8 +26,11 @@ namespace HookAim
         bool                fallback = false;  // 未收到真实开播，按 fStartFallback 对齐
         bool                freeGround = false;
         bool                ground = false;
+        bool                sight = false;    // 仅长按地面自由瞄准使用上移的准心
     };
 
+    inline constexpr float sightY = .36f;
+    void SightNext(bool raised);
     Shot Preview(RE::PlayerCharacter* player);
     void YieldToPile();      // 桩柱成功起手后结束本发
     void OnDataLoaded();     // 查找标记，注册效果施加事件

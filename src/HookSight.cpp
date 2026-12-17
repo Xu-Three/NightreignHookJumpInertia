@@ -60,7 +60,12 @@ namespace HookSight
                 if (!view->GetVariable(&root, "_root") || !root.IsDisplayObject()) return;
                 const bool exists = root.GetMember(clipName, &clip) && clip.IsDisplayObject();
                 if (!show) {
-                    if (exists) clip.SetDisplayInfo(Value::DisplayInfo(false));
+                    if (exists) {
+                        // 构造函数只写数值。要使 GFx 采用该项，须另外设置可见性标记。
+                        Value::DisplayInfo di;
+                        di.SetVisible(false);
+                        clip.SetDisplayInfo(di);
+                    }
                     return;
                 }
                 if (!exists && !root.CreateEmptyMovieClip(&clip, clipName, 29061)) return;
@@ -74,22 +79,14 @@ namespace HookSight
                 const auto frame = view->GetVisibleFrameRect();
                 const auto* movie = view->GetMovieDef();
                 const float width = movie ? movie->GetWidth() : 1280.f;
-                const float height = movie ? movie->GetHeight() : 720.f;
                 const float unit = frame.right - frame.left > width * 8.f ? .05f : 1.f;
-                Value::DisplayInfo di(true);
+                Value::DisplayInfo di;
+                di.SetVisible(true);
                 di.SetPosition((frame.left + (frame.right - frame.left) * x) * unit,
                     (frame.top + (frame.bottom - frame.top) * y) * unit);
                 const bool placed = clip.SetDisplayInfo(di);
                 if (repaint && Settings::hookLog) {
-                    Value::DisplayInfo actual, parent;
-                    Value size;
-                    clip.GetDisplayInfo(&actual);
-                    root.GetDisplayInfo(&parent);
-                    clip.GetMember("_width", &size);
-                    logger::info("[预瞄] HUD {} 绘制 {} 定位 {} 坐标 {:.1f},{:.1f} 宽 {:.0f} 画布 {:.0f}x{:.0f} 框 {:.0f},{:.0f},{:.0f},{:.0f} 显示 {}/{}/{} 透明度 {:.0f}/{:.0f}",
-                        hit ? "蓝" : "红", drawn, placed, actual.GetX(), actual.GetY(),
-                        size.IsNumber() ? size.GetNumber() : -1., width, height, frame.left, frame.top, frame.right, frame.bottom,
-                        view->GetVisible(), parent.GetVisible(), actual.GetVisible(), parent.GetAlpha(), actual.GetAlpha());
+                    logger::info("[预瞄] HUD {} 绘制 {} 定位 {}", hit ? "蓝" : "红", drawn, placed);
                 }
             });
         }
@@ -135,7 +132,7 @@ namespace HookSight
     void Draw(RE::PlayerCharacter* player)
     {
         const auto shot = HookAim::Preview(player);
-        float x = .5f, y = .5f;
+        float x = .5f, y = HookAim::sightY;
         auto* cam = RE::PlayerCamera::GetSingleton();
         if (shot.hit && cam && cam->cameraRoot) {
             for (const auto& child : cam->cameraRoot->GetChildren()) {
