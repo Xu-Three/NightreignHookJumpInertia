@@ -15,8 +15,8 @@
 using namespace std::literals;
 namespace logger { void info(auto...){ } void warn(auto...){ } }
 namespace Settings {
-    bool hookLog=false, targetPull=true;
-    float targetZOffset=40, targetMaxRange=1100, targetMassLimit=2, dragDuration=.3f, pullStopGap=50;
+    bool hookLog=false;
+    float targetZOffset=40, targetMaxRange=1100, dragDuration=.3f, pullStopGap=50;
 }
 namespace SKSE { int GetPluginHandle(){return 1;} }
 namespace HookAim {
@@ -32,7 +32,6 @@ namespace HookAim {
         float back=1.4f, tEnd=.16f;
         bool hit=true;
         RE::NiPoint3 anchor{0,900,40};
-        bool recall=false;
     };
 }
 bool GetModuleHandleA(const char*){return true;}
@@ -52,12 +51,7 @@ namespace RE {
         explicit operator bool()const{return p!=nullptr;}
         void reset(T* target=nullptr){p=target;}
     };
-    struct ActorHandle {
-        PlayerCharacter* p{};
-        NiPointer<PlayerCharacter> get()const{return {p};}
-    };
     struct SpellItem{};
-    enum class ActorValue { kMass };
     namespace MagicSystem { enum class CastingSource { kInstant }; }
     struct Body {struct Ref {const void* p; explicit operator bool()const{return p!=nullptr;}const void* get()const{return p;}} referencedObject;};
     struct Collider {Body* body; auto* AsBhkNiCollisionObject(){return this;}};
@@ -90,18 +84,12 @@ namespace RE {
     struct PlayerCharacter {
         Manager mgr;
         FormID id{};
-        bool blocking{}, dead{}, disabled{}, team{}, hostile=true, visible=true;
+        bool blocking{}, dead{}, disabled{};
         int stuns{}, moves{};
-        float mass=1.f;
         NiPoint3 pos{100,200,300};
         NiAVObject model{};
         bool IsDead(bool)const{return dead;}
         bool IsDisabled()const{return disabled;}
-        bool IsPlayerTeammate()const{return team;}
-        bool IsHostileToActor(PlayerCharacter*)const{return hostile;}
-        bool HasLineOfSight(PlayerCharacter* other,bool& out){return out=other->visible;}
-        auto* AsActorValueOwner(){return this;}
-        float GetActorValue(ActorValue){return mass;}
         auto* Get3D(){return &model;}
         int cell=1;
         int GetParentCell()const{return cell;}
@@ -109,7 +97,6 @@ namespace RE {
         auto* GetMagicCaster(MagicSystem::CastingSource){return this;}
         void CastSpellImmediate(SpellItem*,bool,PlayerCharacter* target,float,bool,float,PlayerCharacter*){++target->stuns;}
         template<class T>T* As(){return this;}
-        ActorHandle GetHandle(){return {this};}
         bool IsBlocking()const{return blocking;}
         NiPoint3 GetPosition()const{return pos;}
         void SetPosition(NiPoint3 next,bool){++moves;pos=next;}
@@ -226,50 +213,6 @@ int main(){
         Reset();
         assert(!Active(42) && !Confirmed(42));
     }
-    // ID 72 任意一点可拉原目标或路过的轻敌，不能重拉去程对象，不能补去程的自拉或破防。
-    for(int part=0;part<3;++part) for(bool alias:{false,true}) for(bool dragged:{false,true}) {
-        start();Expect(42,foe.id,true);pose(.15f,alias);
-        hit({player,&bodies[part],&bystander},{});
-        assert(TakeReturns(42).empty());
-        if(dragged) {
-            hit({player,&bodies[part],&foe},{});
-            assert(Reserve(42,foe.id) && !Reserve(42,foe.id));
-        }
-        pose(.6f);pose(1.16f,alias);
-        hit({&foe,&bodies[part],&bystander},{});
-        hit({player,&head,&bystander},{});
-        assert(TakeReturns(42).empty());
-        hit({player,&bodies[part],&bystander},{});
-        hit({player,&bodies[part],&foe},{});
-        hit({player,&bodies[(part+1)%3],&bystander},{});
-        assert(Confirmed(42)==dragged && TakeReturns(41).empty());
-        auto batch=TakeReturns(42);
-        assert(batch.size()==(dragged?1u:2u) && batch[0].actor.get().get()==&bystander && batch[0].position.y==200.f);
-        if(!dragged)assert(batch[1].actor.get().get()==&foe);
-        hit({player,&bodies[part],&foe},{});
-        hit({player,&bodies[part],&bystander},{});
-        assert(TakeReturns(42).empty() && !Reserve(42,foe.id));
-        CloseSweep();Reset();
-    }
-    // 空中、格挡、接管、结束、重置、自由射击及序号复用。
-    for(int mode=0;mode<9;++mode){
-        start();Expect(42,mode==8?0:foe.id,mode!=0);pose(.15f);
-        if(mode==1){
-            hit({player,&bodies[0],&foe},{{true}});
-            assert(Confirmed(42) && !Reserve(42,foe.id));
-        }
-        pose(.6f);pose(1.19f);
-        if(mode==2)foe.blocking=true;
-        if(mode==3)hit({player,&bodies[2],&foe},{{true}});
-        if(mode==4)CloseSweep();
-        hit({player,&bodies[1],&foe},{});
-        foe.blocking=false;
-        if(mode==5)Event("staggerStart");
-        if(mode==6)PrepareNext(43);
-        if(mode==7){Reset();start();}
-        assert(TakeReturns(42).size()==(mode==8?1u:0u));
-        CloseSweep();Reset();
-    }
     // 换武器动作或受击后，不得发出迟到的钩爪碰撞，也不能结束后继攻击的判定。
     for(auto tag:{"staggerStart","StaggerInitiateOpen","attackStop","Collision_Cancel","Collision_Start",
                   "ADTF_Reapply_attackStart","ADTF_Reapply_attackPowerStartInPlace","Collision_AttackEnd"}){
@@ -360,79 +303,68 @@ int main(){
     Reset();
     Commit();
     assert(count("Collision_Add") == 3);
-    // 同一发绑定两个角色。只有命中后才可以开始位移，收纳后允许完成，脱离只影响本人。
+
+    // 去程先碰到前排、再碰到锁定对象。只认锁定对象，回程既不补拉，也不重拉。
     using Time=HookAim::Clock;
     RE::SpellItem spell;
     player->pos={};
-    auto launch=[&](bool locked=true,bool pull=true,bool air=false){
+    auto launch=[&](bool pull=true,bool air=false){
         HookDrag::Reset();Reset();start();
         foe={};foe.id=119;foe.pos={0,900,0};
         bystander={};bystander.id=120;bystander.pos={0,600,0};
-        Time::t+=3s;
-        shot.start=Time::now();
-        shot.hit=locked;
-        HookDrag::Schedule(shot,locked?&foe:nullptr,&spell,pull,air);
-        assert(shot.recall==(Settings::targetPull&&!air));
+        Time::t+=3s;shot.start=Time::now();
+        HookDrag::Schedule(shot,&foe,&spell,pull,air);
         pose(.14f);
     };
     auto tick=[&](int millis){
         Time::t=shot.start+std::chrono::milliseconds(millis);
         HookDrag::Tick();
     };
-    for(bool locked:{false,true})for(bool escape:{false,true}){
-        launch(locked,locked);
-        tick(320);tick(610);pose(.61f);pose(1.17f);
-        hit({player,&bodies[2],&foe},{});
-        hit({player,&bodies[0],&bystander},{});
-        assert(!foe.moves && !bystander.moves && !Confirmed(42));
-        tick(1210);tick(1360);
-        assert(foe.stuns==1 && bystander.stuns==1 && std::abs(foe.pos.y-475)<.01f);
-        hit({player,&bodies[1],&foe},{});
+    for(int part=0;part<3;++part) for(bool landed:{false,true}) for(bool escape:{false,true}){
+        launch();
+        hit({player,&bodies[part],&bystander},{});
+        tick(180);
+        assert(!Confirmed(42) && !bystander.moves && !foe.stuns);
+        if(landed)hit({player,&bodies[(part+1)%3],&foe},{});
+        tick(250);
+        assert(!foe.moves && !foe.stuns);
+        tick(300);tick(450);
+        if(landed)assert(foe.stuns==1 && std::abs(foe.pos.y-475.f)<.1f);
         if(escape)foe.pos.y=800;
-        pose(1.39f);tick(1420);tick(1560);
-        assert(foe.pos.y==(escape?800.f:50.f) && bystander.pos.y==50);
-        assert(foe.stuns==1 && bystander.stuns==1 && !Confirmed(42));
+        tick(650);pose(.65f);pose(1.17f);
+        float finalY=escape?800.f:(landed?50.f:900.f);
+        assert(std::abs(foe.pos.y-finalY)<.01f);
+        hit({player,&bodies[part],&foe},{});
+        hit({player,&bodies[part],&bystander},{});
+        tick(1210);pose(1.39f);tick(1560);
+        assert(Confirmed(42)==landed && foe.stuns==int(landed) && std::abs(foe.pos.y-finalY)<.01f);
+        assert(!bystander.stuns && !bystander.moves);
     }
-    launch();hit({player,&bodies[1],&foe},{});
-    tick(200);assert(!foe.stuns && !foe.moves);
-    tick(300);tick(650);assert(foe.pos.y==50 && foe.stuns==1);
-    pose(.65f);pose(1.17f);
-    foe.pos.y=720;
-    hit({player,&bodies[0],&foe},{});
-    hit({player,&bodies[2],&bystander},{});
-    tick(1220);tick(1570);
-    assert(foe.pos.y==720 && foe.stuns==1 && bystander.stuns==1 && bystander.pos.y==50);
-    assert(HookPull::pulls==0);
-    for(int mode=0;mode<15;++mode){
-        Settings::targetPull=mode!=0;
-        launch(true,false,mode==1);
-        pose(.6f);pose(1.17f);
-        if(mode==2)bystander.team=true;
-        if(mode==3)bystander.hostile=false;
-        if(mode==4)bystander.mass=2.1f;
-        if(mode==5)bystander.visible=false;
-        if(mode==6)bystander.dead=true;
-        if(mode==7)bystander.disabled=true;
-        if(mode==8)bystander.cell=2;
-        if(mode==9)bystander.pos.y=1200;
-        if(mode==10)bystander.blocking=true;
-        hit({player,&bodies[0],&foe},{});
-        hit({player,&bodies[2],&bystander},{{mode==11}});
-        if(mode==12)bystander.pos.y+=91;
-        if(mode==13)Event("staggerStart");
-        if(mode==14)PrepareNext(43);
-        tick(1210);tick(1560);
-        assert(!foe.stuns && !foe.moves && !bystander.stuns && !bystander.moves && HookPull::pulls==0);
+    // 去程命中和拉近资格分开。击中时格挡、临起拉才举盾、离开钩点及打断都不拉。
+    for(int mode=0;mode<10;++mode){
+        launch();
+        foe.blocking=mode==0;
+        hit({player,&bodies[1],&foe},{{mode==1}});
+        assert(Confirmed(42) && Confirmed(42,true)==(mode>1));
+        foe.blocking=mode==2;
+        if(mode==3)foe.pos.y+=91;
+        if(mode==4)foe.dead=true;
+        if(mode==5)foe.disabled=true;
+        if(mode==6)foe.cell=2;
+        if(mode==7)Event("staggerStart");
+        if(mode==8)PrepareNext(43);
+        if(mode==9)Reset();
+        tick(300);tick(610);
+        assert(!foe.moves && !foe.stuns);
     }
-    launch(true,false);hit({player,&bodies[1],&foe},{});
-    tick(300);assert(HookPull::pulls==1 && !foe.stuns);
-    pose(.65f);pose(1.17f);
-    hit({player,&bodies[0],&foe},{});
-    hit({player,&bodies[1],&bystander},{});
-    tick(1210);tick(1360);
-    const float mid=bystander.pos.y;
-    Event("staggerStart");tick(1560);
-    assert(HookPull::pulls==1 && !foe.moves && mid>50 && mid<600 && bystander.pos.y==mid);
+    assert(!HookPull::pulls);
+    for(bool air:{false,true}){
+        launch(false,air);
+        hit({player,&bodies[1],&foe},{{true}});
+        tick(300);tick(610);
+        assert(!foe.moves && !foe.stuns);
+    }
+    assert(HookPull::pulls==2);
     HookDrag::Reset();Reset();
-    std::puts("CONTACT_PASS outgoing=3 return=3 default=both targets=ok aliases=ok handoff=ok recast=ok alignment=ok reload=ok recall=once-per-target block=ok");
+    std::puts("CONTACT_PASS outgoing=3 return=3 default=both targets=ok aliases=ok handoff=ok recast=ok alignment=ok reload=ok drag=locked-outbound-only block=ok");
 }

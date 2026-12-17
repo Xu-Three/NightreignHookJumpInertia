@@ -238,7 +238,6 @@ namespace HookPuppet
             in.anchor = PathAt(tr, tau);
             in.origin = tr.path.empty() ? in.rest : tr.path.front().p;
             in.contact = tr.hit;
-            in.recall = tr.recall && !s.jumpVisual;
             const float at = (std::min)(tau, tr.tEnd);
             const float lo = (std::max)(0.0f, at - 0.006f);
             in.tangent = PathAt(tr, (std::min)(tr.tEnd, at + 0.006f)) - PathAt(tr, lo);

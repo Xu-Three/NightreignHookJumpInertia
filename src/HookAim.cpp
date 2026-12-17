@@ -370,9 +370,9 @@ namespace HookAim
             g_autoJump = { s.serial, traj.launch + traj.tEnd, locked };
         }
         // 直接钩角色要等本发的命中回执。按场景射线驱动的自拉仍看真实的场景碰撞，不要求角色回执。
-        // 地面自由射击也能在收绳时碰到轻敌。解析缺失时不推断为地面。
-        if (ts.serial == s.serial) HookDrag::Schedule(traj, locked ? ts.target.get() : nullptr, g_dragSpell, ts.pull, ts.airborne);
-        if (!locked && !ts.pull && (ts.airborne || ts.target)) {
+        if (locked) {
+            HookDrag::Schedule(traj, ts.target.get(), g_dragSpell, ts.pull, ts.airborne);
+        } else if (!ts.pull && (ts.airborne || ts.target)) {
             HookPull::Begin(player, traj, ts.airborne);
         }
         // 破防自身不造成伤害。目标已闪开时不得远程施加破防。

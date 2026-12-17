@@ -81,17 +81,6 @@ namespace HookRope
             }
         }
 
-        // 两端用相同时间加减速，中段匀速，避免一个物理步跨过大半段回程。
-        float ReturnTravel(float phase)
-        {
-            constexpr float ramp = 0.14f;
-            const float t = Clamp(phase / 0.78f);
-            const float d = (std::min)(t, 1.0f - t);
-            const float arc = d < ramp ? d * d / (2.0f * ramp) : d - 0.5f * ramp;
-            const float progress = arc / (1.0f - ramp);
-            return t < 0.5f ? progress : 1.0f - progress;
-        }
-
         void Retract(const Input& in, State& s, Output& out)
         {
             if (!s.released) {
@@ -103,25 +92,21 @@ namespace HookRope
             const float phase = Clamp((in.tau - in.release) / (std::max)(0.001f, in.span));
             // 先快速接近，再让钩头带绳回卷。短距离限制回卷半径，避免反向甩出。
             const float join = std::clamp(1.0f - 0.150f / (std::max)(in.span, 0.001f), 0.25f, 0.55f);
-            const float quick = Ease(phase / (join + 0.085f));
-            // 远处先沿发射器轴线收回，临近手臂再接入卷绳姿态。短绳、跳跃仍走原曲线。
-            const float line = in.recall ? Ease((s.reach / in.scale - 300.0f) / 380.0f) : 0.0f;
-            const float blend = quick + line * (ReturnTravel(phase) - quick);
-            const float coil = 1.0f - line * (1.0f - Ease((phase - 0.57f) / 0.23f));
+            const float blend = Ease(phase / (join + 0.085f));
             const float u = Clamp((phase - join) / (1.0f - join));
             const float gain = ready ? (std::min)(1.0f, s.reach / (360.0f * in.scale)) : 0.0f;
             const Sample dock(19, 28, u);
             const float settle = 1.0f - Ease((u - 0.60f) / 0.40f);
-            const float follow = gain * settle * coil;
+            const float follow = gain * settle;
             const auto local = in.launcher * (dock.Read(-1) * in.scale);
             const auto nearHead = Mix(in.rest, in.mouth + local, follow);
             const float time = (std::max)(0.0f, in.tau - in.release);
             const auto carry = s.velocity * (time * (1.0f - blend) * (1.0f - blend));
             out.head = Mix(s.lockPos, nearHead, blend) + carry;
             const auto dockRot = ready ? Slerp(in.launcher, in.launcher * dock.Rotation(), follow) : in.launcher;
-            out.rotation = Slerp(s.lockRotation, dockRot, blend * coil);
+            out.rotation = Slerp(s.lockRotation, dockRot, blend);
             for (int i = 1; i < samples - 1; ++i) {
-                const float weight = in.scale * blend * gain * coil * (1.0f - Ease((u - 0.76f) / 0.24f));
+                const float weight = in.scale * blend * gain * (1.0f - Ease((u - 0.76f) / 0.24f));
                 out.points[i] = Mix(in.mouth, out.head, i / 64.0f) + in.launcher * (dock.Read(i) * weight);
             }
         }

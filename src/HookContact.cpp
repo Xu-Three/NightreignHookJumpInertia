@@ -14,12 +14,10 @@ namespace HookContact
             std::uint32_t serial{};
             Clock::time_point start{}, cancel{};
             bool armed{}, blocked{}, jump{}, reached{}, interrupted{}, waiting{};
+            bool guarded{}; // 出膛后才举盾也可抵挡拉人，破防与自拉仍用实际接触
             RE::FormID target{};
-            // 两程各自绑定，只比较地址，绝不解引用跨帧的物理对象。
+            // 只在去程回执中比较地址，绝不解引用跨帧的物理对象。
             std::array<const void*, 3> bodies{};
-            bool returning{}, allowReturn{};
-            std::vector<RE::FormID> excluded;
-            std::vector<ReturnHit> pending;
         };
         struct Frame
         {
@@ -42,42 +40,26 @@ namespace HookContact
         Frame frame;     // 下面两项只由主循环访问
         Sweep sweep;
 
-        // 持锁使用。同一发的去程、回程、三个碰撞体共享这一份牵引记录。
-        bool ReserveOnce(RE::FormID id)
-        {
-            if (!state.allowReturn || !id ||
-                std::find(state.excluded.begin(), state.excluded.end(), id) != state.excluded.end()) return false;
-            state.excluded.push_back(id);
-            return true;
-        }
-
         void OnHit(const PRECISION_API::PrecisionHitData& contact, const RE::HitData& data)
         {
             PileContact::After(contact, data);
             if (!contact.attacker || contact.attacker != RE::PlayerCharacter::GetSingleton() ||
                 !contact.hittingRigidBody || !contact.target) return;
             std::lock_guard l(mutex);
-            if (state.blocked || !state.armed ||
-                std::find(state.bodies.begin(), state.bodies.end(), contact.hittingRigidBody) == state.bodies.end()) return;
-            const auto id = contact.target->GetFormID();
-            if (!state.returning) {
-                if (!state.target || state.reached || state.target != id) return;
+            if (!state.target || state.reached || state.blocked || !state.armed ||
+                state.target != contact.target->GetFormID()) return;
+            for (const void* body : state.bodies) {
+                if (body != contact.hittingRigidBody) continue;
                 state.reached = true;
-                // 对方在出膛后举盾也需要保留格挡。仍然允许去程命中破防。
                 auto* actor = contact.target->As<RE::Actor>();
-                if (data.flags.any(RE::HitData::Flag::kBlocked) || (actor && actor->IsBlocking())) ReserveOnce(id);
+                state.guarded = data.flags.any(RE::HitData::Flag::kBlocked) || (actor && actor->IsBlocking());
                 if (Settings::hookLog) logger::info("[接触 #{}] 去程命中锁定目标 {:08X}", state.serial, state.target);
                 return;
             }
-            // 回程不补交去程回执。只登记命中的角色，绝不干预 Precision 的两程伤害。
-            if (contact.target == contact.attacker || !state.allowReturn) return;
-            auto* actor = contact.target->As<RE::Actor>();
-            if (!actor || !ReserveOnce(id) || data.flags.any(RE::HitData::Flag::kBlocked) || actor->IsBlocking()) return;
-            state.pending.push_back({ actor->GetHandle(), actor->GetPosition() });
-            if (Settings::hookLog) logger::info("[接触 #{}] 回程命中 {:08X}", state.serial, id);
         }
 
-        void Remember(std::uint32_t serial, RE::NiAVObject* head, bool back)
+        // 不把别的武器命中、回程命中或前一发残留作为本次牵引的依据。
+        void Remember(std::uint32_t serial, RE::NiAVObject* head)
         {
             auto* node = head->AsNode();
             if (!node) return;
@@ -89,10 +71,7 @@ namespace HookContact
                 if (c && c->body && c->body->referencedObject) bodies[count++] = c->body->referencedObject.get();
             }
             std::lock_guard l(mutex);
-            if (state.serial == serial && !state.blocked) {
-                state.bodies = bodies;
-                state.returning = back;
-            }
+            if (state.serial == serial && !state.blocked) state.bodies = bodies;
             if (Settings::hookLog) logger::info("[接触 #{}] 绑定碰撞体 {} 个", serial, count);
         }
 
@@ -127,7 +106,7 @@ namespace HookContact
                 issued = true;
             }
             if (f.alias) f.head->name = saved;
-            if (issued) Remember(f.serial, f.head, back);
+            if (!back && issued) Remember(f.serial, f.head);
             if (Settings::hookLog) logger::info("[接触 #{}] {}程 {:.3f}，到点 {:.3f}，收回 {:.3f}，结束 {:.3f}，多实例 {}",
                 f.serial, back ? "回" : "去", f.t, f.arrival, f.release, f.finish, f.alias);
             return issued;
@@ -184,25 +163,10 @@ namespace HookContact
         return true;
     }
 
-    void Expect(std::uint32_t serial, RE::FormID target, bool allowReturn)
+    void Expect(std::uint32_t serial, RE::FormID target)
     {
         std::lock_guard l(mutex);
-        if (state.serial != serial) return;
-        state.target = target;
-        state.allowReturn = allowReturn;
-    }
-
-    bool Reserve(std::uint32_t serial, RE::FormID target)
-    {
-        std::lock_guard l(mutex);
-        return state.serial == serial && !state.blocked && ReserveOnce(target);
-    }
-
-    std::vector<ReturnHit> TakeReturns(std::uint32_t serial)
-    {
-        std::lock_guard l(mutex);
-        if (state.serial != serial || !state.armed || state.blocked) return {};
-        return std::exchange(state.pending, {});
+        if (state.serial == serial) state.target = target;
     }
 
     bool Active(std::uint32_t serial)
@@ -217,10 +181,11 @@ namespace HookContact
         return state.serial == serial && state.interrupted;
     }
 
-    bool Confirmed(std::uint32_t serial)
+    bool Confirmed(std::uint32_t serial, bool pullTarget)
     {
         std::lock_guard l(mutex);
-        return state.serial == serial && state.armed && !state.blocked && state.reached;
+        return state.serial == serial && state.armed && !state.blocked && state.reached &&
+            (!pullTarget || !state.guarded);
     }
 
     void Event(std::string_view tag)
@@ -323,8 +288,8 @@ namespace HookContact
         auto* source = graph->GetEventSource<RE::BSAnimationGraphEvent>();
         if (clear) {
             // 命中停顿会延后 Duration 和剪辑尾注。以可见模型的时间为准，不清除已接管的后续攻击。
-            {
-                // 解绑后物理地址可能被复用，两程结束时都要清掉。
+            if (!sweep.recalled) {
+                // 解绑后物理地址可能被复用，回程和其他攻击不应补发去程牵引。
                 std::lock_guard l(mutex);
                 if (state.serial == serial) state.bodies = {};
             }
