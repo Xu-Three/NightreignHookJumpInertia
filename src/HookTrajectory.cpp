@@ -144,7 +144,10 @@ namespace HookTrajectory
         if (Settings::aimCamera) {
             RE::NiPoint3 camPos, fwd;
             if (Camera(a_player, camPos, fwd)) {
-                if (!airborne && a_io.sight) SightRay(camPos, fwd);
+                if (!airborne && a_io.sight) {
+                    a_io.cursorY = HookAim::SightHeight(fwd.z);
+                    SightRay(camPos, fwd);
+                }
                 const auto chest = pos + RE::NiPoint3(0.0f, 0.0f, Settings::mouthUp);
                 const auto from = camPos + fwd * (std::max)(0.0f, (chest - camPos).Dot(fwd));
                 const auto to = from + fwd * (airborne ? Settings::aimRange : (std::min)(Settings::aimRange, Settings::range));

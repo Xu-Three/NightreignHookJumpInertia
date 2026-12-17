@@ -43,7 +43,7 @@ namespace HookTrajectory
             float x{}, y{}, z{};
             const auto pt = pos + (fwd + up * .1f) * 500.f;
             if (lens->WorldPtToScreenPt3(pt, x, y, z, .0001f) && y > .52f && y < 1.f)
-                fwd = Normalize(fwd + up * (.1f * (.5f - HookAim::sightY) / (y - .5f)));
+                fwd = Normalize(fwd + up * (.1f * (.5f - HookAim::SightHeight(fwd.z)) / (y - .5f)));
             break;
         }
     }

@@ -92,6 +92,7 @@ namespace HookControls
             if (Settings::hookLog) logger::info("[冲刺派生 #{}] {}，键 {}，武器 {:08X}",
                 attack.serial, power ? "重击" : "轻击", code, weapon->GetFormID());
             player->NotifyAnimationGraph(RE::BSFixedString("attackStop"));
+            player->NotifyAnimationGraph(RE::BSFixedString("IdleStop"));
             return true;
         }
 
@@ -174,11 +175,13 @@ namespace HookControls
                 if (++attack.frames < 2) return;
                 attack.sent = true;
                 takeover = false;
-                const auto action = attack.power ? RE::DEFAULT_OBJECT::kActionRightPowerAttack :
-                                                   RE::DEFAULT_OBJECT::kActionRightAttack;
-                const bool ok = process->SetupSpecialIdle(player, action, attack.idle, true, false, nullptr);
-                if (Settings::hookLog) logger::info("[冲刺派生 #{}] {} 攻击请求 {}",
-                    attack.serial, attack.idle->animEventName.c_str(), ok);
+                // 与钩爪和环战技起手相同，走引擎 PlayIdle，交由引擎按当前种族的攻击事件处理。
+                const bool allowed = attack.idle->CheckConditions(player, nullptr, false);
+                const bool ok = allowed && process->PlayIdle(player, attack.idle, nullptr);
+                if (Settings::hookLog) logger::info("[冲刺派生 #{}] {} 条件 {} 攻击请求 {} 状态 {}",
+                    attack.serial, attack.idle->animEventName.c_str(), allowed, ok,
+                    static_cast<unsigned>(player->AsActorState()->GetAttackState()));
+                if (!ok) attack = {};
             } else if (takeover.exchange(false)) {
                 HookPull::End("冲刺派生");
                 HookFacing::YieldToAttack();

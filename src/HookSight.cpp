@@ -132,7 +132,7 @@ namespace HookSight
     void Draw(RE::PlayerCharacter* player)
     {
         const auto shot = HookAim::Preview(player);
-        float x = .5f, y = HookAim::sightY;
+        float x = .5f, y = shot.cursorY;
         auto* cam = RE::PlayerCamera::GetSingleton();
         if (shot.hit && cam && cam->cameraRoot) {
             for (const auto& child : cam->cameraRoot->GetChildren()) {

@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 
 // 每次施放独立编号。事件只记时，主线程解析目标，出膛时一次性发布爪头和牵引共用的轨迹。
 namespace HookAim
@@ -26,10 +27,16 @@ namespace HookAim
         bool                fallback = false;  // 未收到真实开播，按 fStartFallback 对齐
         bool                freeGround = false;
         bool                ground = false;
+        float               cursorY = .36f;
         bool                sight = false;    // 仅长按地面自由瞄准使用上移的准心
     };
 
-    inline constexpr float sightY = .36f;
+    // 仰拍时角色在屏幕中抬高，瞄点连续跟随，平视、俯视维持原高度。
+    inline float SightHeight(float z)
+    {
+        const float u = std::clamp((z - .35f) / .40f, 0.f, 1.f);
+        return .36f - .18f * u * u * (3.f - 2.f * u);
+    }
     void SightNext(bool raised);
     Shot Preview(RE::PlayerCharacter* player);
     void YieldToPile();      // 桩柱成功起手后结束本发
