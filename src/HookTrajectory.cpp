@@ -140,17 +140,18 @@ namespace HookTrajectory
         const auto pos = a_player->GetPosition();
         const float yaw = a_player->GetAngleZ();
         RE::NiPoint3 aim;
-        bool cameraAim = false;
+        bool cameraAim = false, surface = false;
         if (Settings::aimCamera) {
             RE::NiPoint3 camPos, fwd;
             if (Camera(a_player, camPos, fwd)) {
                 const auto chest = pos + RE::NiPoint3(0.0f, 0.0f, Settings::mouthUp);
                 const auto from = camPos + fwd * (std::max)(0.0f, (chest - camPos).Dot(fwd));
-                const auto to = from + fwd * Settings::aimRange;
+                const auto to = from + fwd * (airborne ? Settings::aimRange : (std::min)(Settings::aimRange, Settings::range));
                 const auto h = Raycast(a_player, from, to);
                 // 没命中（看天空 / 悬崖外）只用 fRange 1100，避免把玩家拉向 3000 外的空中
                 aim = h.hit ? h.point : from + fwd * Settings::range;
                 cameraAim = true;
+                surface = h.hit;
             }
         }
         if (!cameraAim) {   // 镜头不可用：回退到 3.9.x 的固定设计钩点
@@ -166,8 +167,8 @@ namespace HookTrajectory
         if (!airborne) {
             // 以真实发射器为起点复核遮挡，穿过准心表面少许，避免恰落在终点的射线漏报。
             // 朝天的直射保留仰角，能勾住上方实体，但不把急坠时掠过的远处地面当钩点。
-            const float len = (std::min)(Settings::range, (aim - a_origin).Length() + 3.f);
-            aim = a_origin + raw * len;
+            // 射程从镜头准心投影计算，出膛口与准心有视差。未命中时保留准心终点。
+            if (surface) aim = aim + raw * 3.f;
         }
         const auto hookHit = Raycast(a_player, a_origin, aim);
         int  layer = hookHit.layer;
