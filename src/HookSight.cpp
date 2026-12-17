@@ -1,4 +1,5 @@
 #include "HookSight.h"
+#include "HookTarget.h"
 #include "Settings.h"
 
 namespace HookSight
@@ -127,12 +128,17 @@ namespace HookSight
         color = -1;
         const bool ok = player->NotifyAnimationGraph("NWS_HookSightStart");
         Attach(player);
-        if (Settings::hookLog) logger::info("[预瞄] 举臂，动作事件 {}，机械 {}", ok, !!arm);
+        if (Settings::hookLog) logger::info("[预瞄] 举臂，动作事件 {}，机械 {}，参照点 {}", ok, !!arm,
+            arm && arm->parent && arm->GetObjectByName("NWS_SightMuzzle") != nullptr);
     }
 
     void Draw(RE::PlayerCharacter* player)
     {
-        auto shot = HookAim::Preview(player);
+        // 仅访问自有的小模型。节点在当前帧借用，放下手臂后只留下世界坐标。
+        auto* point = arm && arm->parent ? arm->GetObjectByName("NWS_SightMuzzle") : nullptr;
+        HookAim::Shot shot{};
+        shot.sight = true;
+        HookTarget::Plan(player, HookTarget::Select(player, {}), shot, point ? &point->world.translate : nullptr);
         float x = .5f, y = shot.cursorY;
         auto* cam = RE::PlayerCamera::GetSingleton();
         if (shot.hit && cam && cam->cameraRoot) {

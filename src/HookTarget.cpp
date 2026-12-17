@@ -1,5 +1,8 @@
 #include "HookTarget.h"
 #include "HookAttackGuard.h"
+#include "HookDrag.h"
+#include "HookPuppet.h"
+#include "HookTrajectory.h"
 #include "HookPull.h"
 #include "Settings.h"
 #include "TrueDirectionalMovementAPI.h"
@@ -16,6 +19,19 @@ namespace HookTarget
         RE::EffectSetting*      g_cooldown1 = nullptr;        // B58 共享冷却，B59 免费追加机会
         RE::EffectSetting*      g_cooldown2 = nullptr;
         bool                    g_tokenWarned = false;        // 旧令牌绕过冷却只警告一次（主循环访问）
+
+        RE::NiPoint3 Origin(RE::PlayerCharacter* player, std::uint32_t serial, const RE::NiPoint3* sight)
+        {
+            // 预瞄只读本次举臂道具的参照点。发射时才在整棵角色模型上查出膛口。
+            if (!serial && sight) return *sight;
+            RE::NiPoint3 origin;
+            if (serial && HookPuppet::ReadLaunchPoint(player, serial, origin)) return origin;
+            const auto p = player->GetPosition();
+            const float yaw = player->GetAngleZ();
+            const float sn = std::sin(yaw), cs = std::cos(yaw);
+            return { p.x + cs * Settings::mouthRight + sn * Settings::mouthAhead,
+                p.y - sn * Settings::mouthRight + cs * Settings::mouthAhead, p.z + Settings::mouthUp };
+        }
 
         // 发停止事件之前，先清理上次空中施放残留的 B55，避免本发跳过地面起手。
         void GroundStart(RE::PlayerCharacter* a_player, std::uint32_t a_serial)
@@ -110,6 +126,21 @@ namespace HookTarget
                 st.pull ? "拉目标（原地动作）" : "锁定自拉（按钩点驱动）");
         }
         return st;
+    }
+
+    bool Plan(RE::PlayerCharacter* player, const State& ts, HookAim::Shot& traj, const RE::NiPoint3* sight)
+    {
+        const auto origin = Origin(player, traj.serial, sight);
+        const bool locked = ts.target && (ts.pull || Settings::heavySnap || ts.airborne);
+        RE::NiPoint3 anchor{};
+        if (locked) {
+            anchor = ts.target->GetPosition();
+            anchor.z += HookDrag::Height(ts.target.get());
+        }
+        HookTrajectory::Trace(player, origin, traj, ts.airborne, locked ? &anchor : nullptr);
+        traj.ground = !ts.airborne;
+        traj.freeGround = traj.ground && !locked;
+        return locked;
     }
 
     State Resolve(std::uint32_t a_serial, HookAim::Clock::time_point cast)

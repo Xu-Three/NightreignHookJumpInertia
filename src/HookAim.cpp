@@ -4,8 +4,6 @@
 #include "HookRange.h"
 #include "HookControls.h"
 #include "HookTarget.h"
-#include "HookTrajectory.h"
-#include "HookPuppet.h"
 #include "HookContact.h"
 #include "HookDrag.h"
 #include "HookAttackGuard.h"
@@ -170,16 +168,20 @@ namespace HookAim
     void OnDataLoaded()
     {
         auto* dh = RE::TESDataHandler::GetSingleton();
-        g_marker = dh ? dh->LookupForm<RE::EffectSetting>(Settings::markerID, Settings::plugin) : nullptr;
+        if (!dh) {
+            logger::error("[钩爪] 数据尚未就绪，未注册施放入口");
+            return;
+        }
+        g_marker = dh->LookupForm<RE::EffectSetting>(Settings::markerID, Settings::plugin);
         logger::info("[钩爪] 动作标记 {:08X}", g_marker ? g_marker->GetFormID() : 0);
         HookTarget::OnDataLoaded(dh);
         g_retract = dh->LookupForm<RE::SpellItem>(0xB6D, Settings::plugin);
         HookControls::Install(dh);
-        g_dragSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::dragSpell, "EldenSkyrim.esp") : nullptr;
-        g_breakAttackSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::breakAttackSpell, "EldenSkyrim.esp") : nullptr;
-        g_blockBrokenSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::blockBrokenSpell, "EldenSkyrim.esp") : nullptr;
-        g_artJumpSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::artJumpSpell, Settings::plugin) : nullptr;
-        g_artOffSpell = dh ? dh->LookupForm<RE::SpellItem>(Settings::artOffSpell, Settings::plugin) : nullptr;
+        g_dragSpell = dh->LookupForm<RE::SpellItem>(Settings::dragSpell, "EldenSkyrim.esp");
+        g_breakAttackSpell = dh->LookupForm<RE::SpellItem>(Settings::breakAttackSpell, "EldenSkyrim.esp");
+        g_blockBrokenSpell = dh->LookupForm<RE::SpellItem>(Settings::blockBrokenSpell, "EldenSkyrim.esp");
+        g_artJumpSpell = dh->LookupForm<RE::SpellItem>(Settings::artJumpSpell, Settings::plugin);
+        g_artOffSpell = dh->LookupForm<RE::SpellItem>(Settings::artOffSpell, Settings::plugin);
         logger::info("[钩爪] 牵引硬直 {}，破防 {}/{}", g_dragSpell ? "OK" : "无",
             g_breakAttackSpell ? "OK" : "无", g_blockBrokenSpell ? "OK" : "无");
         if (!g_marker) {
@@ -314,31 +316,6 @@ namespace HookAim
             }
         }
 
-        RE::NiPoint3 Origin(RE::PlayerCharacter* player, std::uint32_t serial)
-        {
-            RE::NiPoint3 origin;
-            if (HookPuppet::ReadLaunchPoint(player, serial, origin)) return origin;
-            const auto p = player->GetPosition();
-            const float yaw = player->GetAngleZ();
-            const float sn = std::sin(yaw), cs = std::cos(yaw);
-            return { p.x + cs * Settings::mouthRight + sn * Settings::mouthAhead,
-                p.y - sn * Settings::mouthRight + cs * Settings::mouthAhead, p.z + Settings::mouthUp };
-        }
-        bool Plan(RE::PlayerCharacter* player, const HookTarget::State& ts, Shot& traj)
-        {
-            const auto origin = Origin(player, traj.serial);
-            const bool locked = ts.target && (ts.pull || Settings::heavySnap || ts.airborne);
-            RE::NiPoint3 anchor{};
-            if (locked) {
-                anchor = ts.target->GetPosition();
-                anchor.z += HookDrag::Height(ts.target.get());
-            }
-            HookTrajectory::Trace(player, origin, traj, ts.airborne, locked ? &anchor : nullptr);
-            traj.ground = !ts.airborne;
-            traj.freeGround = traj.ground && !locked;
-            return locked;
-        }
-
         void Retract(const Shot& s, float time)
         {
             if (!s.ground || g_sounded == s.serial || time < s.release) return;
@@ -360,14 +337,6 @@ namespace HookAim
         std::lock_guard lock(g_lock);
         g_sight = std::move(preview);
         g_sightUntil = Clock::now() + std::chrono::milliseconds(200);
-    }
-
-    Shot Preview(RE::PlayerCharacter* player)
-    {
-        Shot s{};
-        s.sight = true;
-        Plan(player, HookTarget::Select(player, {}), s);
-        return s;
     }
 
     void Tick()
@@ -411,7 +380,7 @@ namespace HookAim
         auto& traj = s;
         const auto serial = s.serial;
         const bool groundBranch = !ts.airborne && !s.fallback;
-        const bool locked = Plan(player, ts, traj);
+        const bool locked = HookTarget::Plan(player, ts, traj);
         const auto anchor = traj.anchor;
         if (traj.ground) {
             const auto delta = anchor - player->GetPosition();

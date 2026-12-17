@@ -16,6 +16,8 @@ namespace HookTarget
 
     void OnDataLoaded(RE::TESDataHandler* data);
     State Select(RE::PlayerCharacter* player, State state);
+    // 预瞄与实发共用选点。参照坐标只在本次调用读取，真实出膛忽略它。
+    bool Plan(RE::PlayerCharacter* player, const State& state, HookAim::Shot& shot, const RE::NiPoint3* sight = nullptr);
     State Resolve(std::uint32_t serial, HookAim::Clock::time_point cast);
     void CheckToken(RE::PlayerCharacter* player, std::uint32_t serial, bool cooldownAtCast);
 }

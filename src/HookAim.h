@@ -38,7 +38,6 @@ namespace HookAim
         return .36f - .18f * u * u * (3.f - 2.f * u);
     }
     void SightNext(Shot preview);
-    Shot Preview(RE::PlayerCharacter* player);
     void YieldToPile();      // 桩柱成功起手后结束本发
     void OnDataLoaded();     // 查找标记，注册效果施加事件
     void Reset();            // 切换存档前撤销本发，不重用旧序号
