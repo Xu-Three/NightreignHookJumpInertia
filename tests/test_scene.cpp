@@ -52,7 +52,7 @@ struct Shot {
     Clock::time_point start{};
     uint32_t serial=0;
     float launch=.12f,release=1.18f,back=1.4f,tEnd=.15f;
-    bool jumpVisual=false,fired=false,hit=true;
+    bool jumpVisual=false,fired=false,hit=true,ground=false;
     RE::NiPoint3 anchor{};
     std::vector<Sample> path;
 };
@@ -145,7 +145,10 @@ int main(int argc,char** argv) {
         state=Shot{};
         state.serial=mode+1;
         if(mode%3==1){state.jumpVisual=true;state.release=.77f;state.back=.82f;}
-        auto end=state.jumpVisual?.97:1.4;
+        // 一套按拉敌时间轴模拟。静态爪头不能等普通远端自拉时间才能回到手腕。
+        state.ground=!state.jumpVisual;
+        if(mode==3){state.release=.73f;state.back=1.f;}
+        auto end=state.jumpVisual?.97:static_cast<double>(state.back);
         auto refs=Collect(root);
         assert(refs.puppets.size()==2);
         assert(refs.launch==active.launch);
@@ -172,6 +175,9 @@ int main(int argc,char** argv) {
             }
             if(now<.12||now>end+.055){
                 assert(!HookContact::visible && active.head->world.scale<.01);
+                if(mode==3 && now>end+.055 && now<1.4){
+                    assert(active.rest->world.scale>1.f && prior.rest->world.scale<.01f);
+                }
                 continue;
             }
             assert(HookContact::visible==active.head && active.head->world.scale==1);
