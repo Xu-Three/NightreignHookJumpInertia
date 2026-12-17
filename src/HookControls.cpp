@@ -21,6 +21,7 @@ namespace HookControls
         Window window;
         std::atomic<bool> opened{}, closed{}, takeover{}, aborted{};
         bool attached{}, bfco{};
+        std::atomic<Clock::rep> diagnosticStart{};
         std::atomic<bool> mcoWindow{};
         int modifier = -1, dualModifier = -1, dualKey = -1;
         bool held{}, dualHeld{};
@@ -91,7 +92,11 @@ namespace HookControls
             consuming = code;
             if (Settings::hookLog) logger::info("[冲刺派生 #{}] {}，键 {}，武器 {:08X}",
                 attack.serial, power ? "重击" : "轻击", code, weapon->GetFormID());
-            player->NotifyAnimationGraph(RE::BSFixedString("attackStop"));
+            // BFCO 轻击从就绪态起步。结束旧重击时用即时转换，避开普通退出的混合期。
+            if (Settings::castTiming) diagnosticStart = attack.at.time_since_epoch().count();
+            const auto* stop = bfco && !power ? "PowerAttackStop" : "attackStop";
+            const bool ended = player->NotifyAnimationGraph(RE::BSFixedString(stop));
+            if (Settings::castTiming) logger::info("[派生退出] {} 返回 {}", stop, ended);
             player->NotifyAnimationGraph(RE::BSFixedString("IdleStop"));
             return true;
         }
@@ -224,6 +229,14 @@ namespace HookControls
     // 动画线程只发信号。图变量、菜单与输入在主线程处理。
     void Event(std::string_view tag)
     {
+        if (Settings::castTiming) {
+            const auto from = diagnosticStart.load();
+            if (from) {
+                const auto dt = Clock::now() - Clock::time_point{ Clock::duration{ from } };
+                if (dt >= 0ms && dt <= 400ms) logger::info("[派生事件 +{}] {}",
+                    std::chrono::duration_cast<std::chrono::milliseconds>(dt).count(), tag);
+            }
+        }
         if (tag == "NWS_HookBranchOpen") opened = true;
         if (tag == "MCO_WinOpen" || tag == "MCO_PowerWinOpen") mcoWindow = true;
         if (tag == "MCO_WinClose" || tag == "MCO_PowerWinClose") mcoWindow = false;
