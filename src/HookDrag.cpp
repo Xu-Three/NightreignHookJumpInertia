@@ -143,13 +143,13 @@ namespace HookDrag
         return base;
     }
 
-    void Schedule(const HookAim::Shot& shot, RE::Actor* target, RE::SpellItem* spell, bool pullTarget, bool airborne)
+    void Schedule(HookAim::Shot& shot, RE::Actor* target, RE::SpellItem* spell, bool pullTarget, bool airborne)
     {
         if (!shot.serial) return;
         Reset();
-        const bool back = Settings::targetPull && !airborne;
-        HookContact::Expect(shot.serial, target ? target->GetFormID() : 0, back);
-        if (back) {
+        shot.recall = Settings::targetPull && !airborne;
+        HookContact::Expect(shot.serial, target ? target->GetFormID() : 0, shot.recall);
+        if (shot.recall) {
             recall.serial = shot.serial;
             recall.spell = spell;
             recall.close = shot.start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(shot.back)) + 240ms;

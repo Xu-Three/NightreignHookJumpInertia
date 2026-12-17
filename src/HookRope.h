@@ -18,6 +18,7 @@ namespace HookRope
         float scale = 1, tau = 0, travel = 0, release = 0, span = 0;
         float inertia = 1.0f;
         bool contact = false;
+        bool recall = false;
     };
 
     struct State

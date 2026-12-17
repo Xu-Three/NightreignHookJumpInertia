@@ -28,13 +28,14 @@ namespace CastSwitch
 
         // 810 的 808/817 会随输入重新计算条件。HasMagicEffect 在条件不满足时
         // 也能命中休眠中的标记，须检查玩家身上这一批的真实生效状态。
-        bool CanTakeOver(RE::PlayerCharacter* player, bool cleanup = false)
+        enum class PileEntry { denied, ground, air };
+        PileEntry CheckPile(RE::PlayerCharacter* player, bool cleanup = false)
         {
             auto* target = player ? player->AsMagicTarget() : nullptr;
             auto* list = target ? target->GetActiveEffectList() : nullptr;
-            if (!list || !pileMarker || !cooldown) return false;
+            if (!list || !pileMarker || !cooldown) return PileEntry::denied;
             using Flag = RE::ActiveEffect::Flag;
-            bool active = false, cooling = false;
+            bool active = false, cooling = false, air = false;
             std::vector<RE::ActiveEffect*> fresh;
             for (auto* effect : *list) {
                 if (!effect || effect->flags.any(Flag::kDispelled)) continue;
@@ -43,16 +44,18 @@ namespace CastSwitch
                 const bool inactive = effect->flags.any(Flag::kInactive);
                 if (base == pileMarker && !inactive) active = true;
                 if (base == cooldown && !inactive) cooling = true;
-                if (!cleanup || effect->elapsedSeconds > .3f) continue;
-                if ((base == pileMarker && inactive) || base->GetFormID() == pile.back()) fresh.push_back(effect);
+                if (effect->elapsedSeconds > .3f) continue;
+                const bool marker = base->GetFormID() == pile.back();
+                if (marker && !inactive) air = true;
+                if (cleanup && ((base == pileMarker && inactive) || marker)) fresh.push_back(effect);
             }
-            if (active && !cooling) return true;
+            if (active && !cooling) return air ? PileEntry::air : PileEntry::ground;
             // 松开后退键后，原本因点数不足而休眠的标记会误替换下一招跳跃攻击。
             // 只在拒绝时撤下刚生成的选片标记，不驱散钩爪和付费产生的冷却。
             for (auto* effect : fresh) effect->Dispel(true);
             if (cleanup && Settings::pileLog) logger::info(
                 "[换招] 拒绝桩柱 标记={} 冷却={} 已清理={}", active, cooling, fresh.size());
-            return false;
+            return PileEntry::denied;
         }
 
         // 事件只提交请求。帧回调只暂缓当下可用的切换键，不写已保存的控制状态。
@@ -152,14 +155,16 @@ namespace CastSwitch
                 if (auto* tasks = SKSE::GetTaskInterface()) {
                     tasks->AddTask([ticket, kind]() {
                         auto* player = RE::PlayerCharacter::GetSingleton();
-                        if (!player || ticket != epoch.load() || (kind != 0 && !CanTakeOver(player, true))) return;
+                        if (!player || ticket != epoch.load()) return;
+                        const auto entry = kind ? CheckPile(player, true) : PileEntry::denied;
+                        if (kind && entry == PileEntry::denied) return;
                         const auto count = kind == 0 ? Clear(player, pile) : Clear(player, hook);
                         if (!count) return;
                         if (kind != 0) {
                             HookAim::YieldToPile();
                             HookFacing::YieldToPile();
-                            // 空中桩柱保留钩爪跳已交接的水平惯性。
-                            if (kind != 3) HookPull::End("桩柱接管");
+                            // 同一施放可能连收 801、802、803。只有本发实际生效的 817 保留跳跃惯性。
+                            if (entry != PileEntry::air) HookPull::End("桩柱接管");
                         }
                         if (Settings::hookLog) logger::info("[换招] {}接管，收起上一招 {} 个效果", kind ? "桩柱" : "钩爪", count);
                     });
@@ -191,7 +196,7 @@ namespace CastSwitch
         auto* map = RE::ControlMap::GetSingleton();
         if (!player || !ui || !map || !camera || !camera->IsInThirdPerson() ||
             ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || (hold.owner && hold.owner != map)) return ReleaseView();
-        if (next == View::hook || (next == View::pile && CanTakeOver(player))) {
+        if (next == View::hook || (next == View::pile && CheckPile(player) != PileEntry::denied)) {
             if (!hold.owner && !map->IsPOVSwitchControlsEnabled()) return;
             hold = { map, next };
             if (map->IsPOVSwitchControlsEnabled()) map->ToggleControls(switchPOV, false, false);

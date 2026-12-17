@@ -32,6 +32,7 @@ namespace HookAim {
         float back=1.4f, tEnd=.16f;
         bool hit=true;
         RE::NiPoint3 anchor{0,900,40};
+        bool recall=false;
     };
 }
 bool GetModuleHandleA(const char*){return true;}
@@ -371,6 +372,7 @@ int main(){
         shot.start=Time::now();
         shot.hit=locked;
         HookDrag::Schedule(shot,locked?&foe:nullptr,&spell,pull,air);
+        assert(shot.recall==(Settings::targetPull&&!air));
         pose(.14f);
     };
     auto tick=[&](int millis){

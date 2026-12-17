@@ -23,6 +23,7 @@ namespace HookAim
         float               launch = 0.2f, release = 1.18f, back = 1.25f;
         bool                fired = false;    // 4.6.0：出膛回调已触发（Tick 幂等）
         bool                jumpVisual = false; // 派生专用序列还有 0.15 秒收纳
+        bool                recall = false;   // 本发允许回程牵引，远段沿钩点至发射器回收
         bool                fallback = false; // 4.9.1：开始时间来自 fStartFallback 兜底（真实事件晚到时可重新对齐）
     };
 

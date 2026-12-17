@@ -64,3 +64,7 @@ if __name__ == "__main__":
     (dest / "sample.nwr").write_bytes(sample_curve())
     for name, extract in (("scene", scene_unit), ("contact", contact_unit), ("velocity", velocity_unit)):
         (dest / f"{name}_impl.inl").write_text(extract(root / "src"), encoding="utf-8")
+    for name in ("Timing", "Switch"):
+        code = (root / f"src/Cast{name}.cpp").read_text(encoding="utf-8-sig")
+        body = code[unique(code, "namespace Cast" + name):]
+        (dest / f"{name.lower()}_impl.inl").write_text(body, encoding="utf-8")

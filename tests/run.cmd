@@ -9,7 +9,7 @@ if not exist build\tests mkdir build\tests
 cl /nologo /std:c++latest /permissive- /EHsc /utf-8 /W4 /Isrc /Itests /FIstandin.h /Fobuild\tests\ /Febuild\tests\regression.exe tests\regression.cpp src\HookAirProbe.cpp src\HookTrajectory.cpp src\Settings.cpp || exit /b 1
 build\tests\regression.exe || exit /b 1
 python -B -X utf8 tests\fixtures.py || exit /b 1
-for %%t in (test_scene test_contact test_velocity test_surface test_power) do (
+for %%t in (test_scene test_contact test_timing test_switch test_velocity test_surface test_power) do (
     cl /nologo /std:c++latest /permissive- /EHsc /utf-8 /W3 /DNOMINMAX /UNDEBUG /Isrc /Ibuild\tests /Fobuild\tests\ /Febuild\tests\%%t.exe tests\%%t.cpp || exit /b 1
     build\tests\%%t.exe || exit /b 1
 )

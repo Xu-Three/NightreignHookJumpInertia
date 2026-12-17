@@ -29,7 +29,7 @@ namespace CastTiming
         Record pile;
         Time hookEquip{}, pileEquip{};
         std::uint32_t reported = 0;
-        std::array<RE::FormID, 8> ids{};
+        std::array<RE::FormID, 6> ids{};
 
         // 两枚令牌在扣点前共用。只在主线程读取当前视角，不依赖外部 Camera 脚本。
         bool IsFirstPerson(RE::StaticFunctionTag*)
@@ -77,7 +77,7 @@ namespace CastTiming
             for (const auto* name : events) actor->NotifyAnimationGraph(RE::BSFixedString(name));
             if (Settings::castTiming) {
                 std::lock_guard lock(guard);
-                if (pile.mode == 0 || pile.mode == 1) pile.stops = Clock::now();
+                if (pile.effect != Time{} && pile.stops == Time{}) pile.stops = Clock::now();
             }
             return true;
         }
@@ -89,27 +89,29 @@ namespace CastTiming
         {
             Result ProcessEvent(const RE::TESEquipEvent* e, RE::BSTEventSource<RE::TESEquipEvent>*) override
             {
-                if (!e || !e->equipped || !e->baseObject || (e->baseObject != ids[6] && e->baseObject != ids[7]) ||
+                if (!e || !e->equipped || !e->baseObject || (e->baseObject != ids[4] && e->baseObject != ids[5]) ||
                     e->actor.get() != RE::PlayerCharacter::GetSingleton()) return nextEvent;
                 std::lock_guard lock(guard);
-                (e->baseObject == ids[6] ? pileEquip : hookEquip) = Clock::now();
+                (e->baseObject == ids[4] ? pileEquip : hookEquip) = Clock::now();
                 return nextEvent;
             }
 
             Result ProcessEvent(const RE::TESMagicEffectApplyEvent* e, RE::BSTEventSource<RE::TESMagicEffectApplyEvent>*) override
             {
                 if (!e || !e->magicEffect) return nextEvent;
-                for (int k = 0; k < 6; ++k) {
+                for (int k = 0; k < 4; ++k) {
                     if (e->magicEffect != ids[k]) continue;
                     if (e->target.get() != RE::PlayerCharacter::GetSingleton()) break;
                     std::lock_guard lock(guard);
-                    if (k < 3) {
+                    // 810 的三个条件分支都可能通知监听器。810 和 818 共用 807，
+                    // 按此记一次起点，只用实际展开的机械臂区分普通、蓄力和空中。
+                    if (k == 0 && pileEquip != Time{}) {
                         pile = {};
-                        pile.mode = k;
                         pile.effect = Clock::now();
                         pile.equip = pileEquip;
                         pileEquip = {};
-                    } else if (pile.mode == k - 3 && pile.art == Time{}) {
+                    } else if (k > 0 && pile.effect != Time{} && pile.art == Time{}) {
+                        pile.mode = k - 1;
                         pile.art = Clock::now();
                     }
                     break;
@@ -121,7 +123,7 @@ namespace CastTiming
             {
                 if (!e || !e->tag.c_str() || std::string_view(e->tag.c_str()) != "Collision_AttackStart") return nextEvent;
                 std::lock_guard lock(guard);
-                if (pile.mode >= 0 && pile.clip == Time{}) pile.clip = Clock::now();
+                if (pile.effect != Time{} && pile.clip == Time{}) pile.clip = Clock::now();
                 return nextEvent;
             }
         };
@@ -148,7 +150,7 @@ namespace CastTiming
         auto* dh = RE::TESDataHandler::GetSingleton();
         auto* holder = RE::ScriptEventSourceHolder::GetSingleton();
         if (!dh || !holder) return;
-        constexpr RE::FormID local[] = { 0x801, 0x802, 0x803, 0x809, 0x80A, 0x80B, 0x800, 0xB00 };
+        constexpr RE::FormID local[] = { 0x807, 0x809, 0x80A, 0x80B, 0x800, 0xB00 };
         for (std::size_t i = 0; i < ids.size(); ++i) {
             auto* form = dh->LookupForm(local[i], Settings::plugin);
             if (form) ids[i] = form->GetFormID();
@@ -179,7 +181,7 @@ namespace CastTiming
         Time equip;
         {
             std::lock_guard lock(guard);
-            if (pile.mode >= 0 && now - pile.effect >= 1500ms) {
+            if (pile.effect != Time{} && now - pile.effect >= 1500ms) {
                 done = pile;
                 pile = {};
             }

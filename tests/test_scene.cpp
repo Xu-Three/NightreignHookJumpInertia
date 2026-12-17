@@ -52,7 +52,7 @@ struct Shot {
     Clock::time_point start{};
     uint32_t serial=0;
     float launch=.12f,release=1.18f,back=1.4f,tEnd=.15f;
-    bool jumpVisual=false,fired=false,hit=true;
+    bool jumpVisual=false,fired=false,hit=true,recall=false;
     RE::NiPoint3 anchor{};
     std::vector<Sample> path;
 };
@@ -121,6 +121,38 @@ struct Effect {
         return std::count_if(bars.begin(),bars.end(),[](Obj* p){return p->world.scale>.002;});
     }
 };
+// 模拟收绳不同采样率，覆盖无曲线兜底与模拟曲线。短距离仍走原姿态。
+void checkReturn() {
+    using namespace HookRope;
+    for (int fps : {30,60,120}) for (float scale : {.75f,1.f,1.5f}) {
+        for (float reach : {175.f,490.f,1060.f}) {
+            Input in;
+            in.scale=scale;
+            in.mouth={10,35,96};
+            in.rest=in.mouth+Point{7,4,2}*scale;
+            in.anchor=in.mouth+Point{0,reach,0}*scale;
+            in.tangent=in.anchor-in.mouth;
+            in.release=1.f;in.span=.22f;in.travel=.17f;
+            State s, old;
+            Output out, original;
+            float previous=in.anchor.y;
+            for(int i=-1;i<=int(std::ceil(in.span*fps));++i) {
+                in.tau=in.release+float(i)/fps;
+                in.recall=false;Evaluate(in,old,original);
+                in.recall=true;Evaluate(in,s,out);
+                const float phase=(in.tau-in.release)/in.span;
+                assert(std::isfinite(out.arc) && (out.points.back()-out.head).Length()<.001f);
+                if(reach<300.f || i<=0) assert((out.head-original.head).Length()<.001f);
+                if(reach>680.f && phase<.57f) {
+                    assert(out.head.y<=previous+.01f && std::abs(out.head.x-in.mouth.x)<8.f*scale);
+                    assert(previous-out.head.y < reach*scale*7.0f/fps);
+                    previous=out.head.y;
+                }
+            }
+            assert((out.head-in.rest).Length()<.001f);
+        }
+    }
+}
 int main(int argc,char** argv) {
     using namespace HookPuppet;
     using namespace HookAim;
@@ -130,6 +162,7 @@ int main(int argc,char** argv) {
         const bool loaded = HookRope::Load(argv[1]);
         assert(loaded);
     }
+    checkReturn();
     int startupScans = 0, launchScans = 0;
     for(int mode:{0,1,2,3,4,5}) {
         HookSkin::enabled=mode>=3;
