@@ -119,7 +119,7 @@ namespace HookControls
                 auto* player = Player::GetSingleton();
                 if (Settings::castTiming) {
                     static bool confirmed = false;
-                    if (!confirmed && player && player->IsWeaponDrawn()) {
+                    if (!confirmed && player && player->AsActorState()->IsWeaponDrawn()) {
                         confirmed = true;
                         logger::info("[输入判据] 已收到游戏事件队列");
                         spdlog::default_logger()->flush();

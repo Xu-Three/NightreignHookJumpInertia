@@ -117,8 +117,10 @@ namespace HookHotkey
         auto* camera = RE::PlayerCamera::GetSingleton();
         auto* map = RE::ControlMap::GetSingleton();
         auto* ui = RE::UI::GetSingleton();
-        return player && player->IsWeaponDrawn() && !player->IsDead() && !player->IsStaggering() &&
-            !player->IsInKillMove() && !player->IsSwimming() && !player->IsOnMount() &&
+        // 1.5.97 与较新运行库的 ActorState 位置不同。通过 CommonLib 的版本适配入口读取。
+        const auto* state = player ? player->AsActorState() : nullptr;
+        return state && state->GetWeaponState() == RE::WEAPON_STATE::kDrawn && !player->IsDead() && !player->IsStaggering() &&
+            !player->IsInKillMove() && !state->IsSwimming() && !player->IsOnMount() &&
             camera && camera->IsInThirdPerson() && map && map->IsFightingControlsEnabled() &&
             ui && !ui->GameIsPaused() && !ui->IsItemMenuOpen() && !ui->IsModalMenuOpen() &&
             !ui->IsMenuOpen(RE::Console::MENU_NAME) && !ui->IsMenuOpen(RE::FavoritesMenu::MENU_NAME);
@@ -148,7 +150,7 @@ namespace HookHotkey
             auto* map = RE::ControlMap::GetSingleton();
             auto* cam = RE::PlayerCamera::GetSingleton();
             logger::info("[快捷判据] 槽 {} 拔刀 {} 三人称 {} 战斗键 {} 菜单 {}/{}/{} 可用 {} 咒物 {}",
-                slot + 1, player->IsWeaponDrawn(), cam && cam->IsInThirdPerson(), map && map->IsFightingControlsEnabled(),
+                slot + 1, player->AsActorState()->IsWeaponDrawn(), cam && cam->IsInThirdPerson(), map && map->IsFightingControlsEnabled(),
                 ui && ui->GameIsPaused(), ui && ui->IsItemMenuOpen(), ui && ui->IsModalMenuOpen(), ready, bound);
             spdlog::default_logger()->flush();
         }
