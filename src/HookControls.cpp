@@ -44,9 +44,19 @@ namespace HookControls
 
         bool Request(Player* player, int code, std::string_view action)
         {
-            const bool power = code == powerKey;
+            const bool power = code == powerKey && powerKey >= 0;
+            auto* controls = RE::ControlMap::GetSingleton();
+            const bool light = action == "Right Attack/Block" || (action.empty() && controls && code < 512 &&
+                controls->GetMappedKey("Right Attack/Block", code < 256 ? Device::kKeyboard : Device::kMouse)
+                    == static_cast<unsigned>(code < 256 ? code : code - 256));
+            if (Settings::castTiming && window.serial && player && (power || light)) {
+                logger::info("[派生判据 #{}] 重击 {} 开窗 {} 关闭 {} 可用 {} 空中 {} B20 {}",
+                    window.serial, power, window.opened, closed.load(), HookHotkey::Ready(player),
+                    HookPull::IsInAir(), marker && player->AsMagicTarget()->HasMagicEffect(marker));
+                spdlog::default_logger()->flush();
+            }
             if (!bfco || !window.serial || !window.opened || closed || attack.serial ||
-                (!power && action != "Right Attack/Block") ||
+                (!power && !light) ||
                 HookAim::CurrentSerial() != window.serial || !HookHotkey::Ready(player) ||
                 HookPull::IsInAir() || !marker || !player->AsMagicTarget()->HasMagicEffect(marker)) return false;
             auto* object = player->GetEquippedObject(false);
@@ -89,6 +99,11 @@ namespace HookControls
                 if (auto* map = RE::ControlMap::GetSingleton()) action = map->GetUserEventName(id, device);
             }
             const bool evade = evadeKey >= 0 && code == evadeKey;
+            if (Settings::castTiming && key->IsDown() && player &&
+                (action.starts_with("Hotkey") || (window.serial && (code == powerKey || action == "Right Attack/Block")))) {
+                logger::info("[输入判据] 快捷槽 {} 可用 {} 空中 {} 本发 {}", action.starts_with("Hotkey"),
+                             HookHotkey::Ready(player), HookPull::IsInAir(), window.serial);
+            }
             if (HookHotkey::Button(player, key, code, action, evade || code == powerKey)) return true;
             if (!key->IsDown()) return false;
             if (evade || action == "Ready Weapon") closed = true;
@@ -102,6 +117,14 @@ namespace HookControls
             {
                 if (!list || !*list) return RE::BSEventNotifyControl::kContinue;
                 auto* player = Player::GetSingleton();
+                if (Settings::castTiming) {
+                    static bool confirmed = false;
+                    if (!confirmed && player && player->IsWeaponDrawn()) {
+                        confirmed = true;
+                        logger::info("[输入判据] 已收到游戏事件队列");
+                        spdlog::default_logger()->flush();
+                    }
+                }
                 for (auto* e = *list; e; e = e->next) {
                     auto* key = e->AsButtonEvent();
                     if (!key || !Process(player, key)) continue;
@@ -135,9 +158,15 @@ namespace HookControls
         HookHotkey::Load(data);
         bfco = data->LookupModByName("SCSI-ACTbfco-Main.esp") != nullptr;
         marker = data->LookupForm<RE::EffectSetting>(0xB20, Settings::plugin);
+        logger::info("[钩爪] BFCO {}，派生标记 {}", bfco, !!marker);
+    }
+
+    void Listen()
+    {
+        // 存档就绪后登记，此时引擎与动作框架都已构造各自的按键监听。
         auto* input = RE::BSInputDeviceManager::GetSingleton();
         if (input) input->PrependEventSink(&sink);
-        logger::info("[钩爪] 原生按键监听 {}，BFCO {}，派生标记 {}", !!input, bfco, !!marker);
+        logger::info("[钩爪] 原生按键监听 {}", !!input);
     }
 
     void ClearWindow()

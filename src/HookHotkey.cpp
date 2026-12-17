@@ -37,7 +37,7 @@ namespace HookHotkey
             if (slot < 0 || slot >= 8 || !forms.token) return false;
             auto* spells = RE::MagicFavorites::GetSingleton();
             if (spells && static_cast<std::uint32_t>(slot) < spells->hotkeys.size() && spells->hotkeys[slot])
-                return false;
+                return spells->hotkeys[slot] == forms.token;
             auto* inv = player->GetInventoryChanges(true);
             if (!inv || !inv->entryList) return false;
             for (auto* entry : *inv->entryList) {
@@ -140,10 +140,25 @@ namespace HookHotkey
             Cancel(player, "换动作");
         if (hold.code >= 0 || HookPull::IsInAir() || !player) return false;
         const int slot = Slot(key, action);
-        if (slot < 0 || !Ready(player) || !Valid(slot, player)) return false;
+        if (slot < 0) return false;
+        const bool ready = Ready(player);
+        const bool bound = ready && Valid(slot, player);
+        if (Settings::castTiming) {
+            auto* ui = RE::UI::GetSingleton();
+            auto* map = RE::ControlMap::GetSingleton();
+            auto* cam = RE::PlayerCamera::GetSingleton();
+            logger::info("[快捷判据] 槽 {} 拔刀 {} 三人称 {} 战斗键 {} 菜单 {}/{}/{} 可用 {} 咒物 {}",
+                slot + 1, player->IsWeaponDrawn(), cam && cam->IsInThirdPerson(), map && map->IsFightingControlsEnabled(),
+                ui && ui->GameIsPaused(), ui && ui->IsItemMenuOpen(), ui && ui->IsModalMenuOpen(), ready, bound);
+            spdlog::default_logger()->flush();
+        }
+        if (!bound) return false;
         auto* pay = Payment(player);
         // 无可用次数、缺点和空中沿用令牌即时处理，保持原提示和空中输入时机。
-        if (pay != forms.first && pay != forms.second) return false;
+        if (pay != forms.first && pay != forms.second) {
+            if (Settings::castTiming) logger::info("[快捷判据] 走令牌，点数不足 {} 冷却 {}", pay == forms.empty, pay == forms.blocked);
+            return false;
+        }
         interrupt = false;
         hold = { code, slot, Clock::now(), false, pay == forms.second, HookAim::CurrentSerial() };
         suppressed = code;

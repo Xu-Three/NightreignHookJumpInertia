@@ -212,6 +212,7 @@ namespace HookAim
     void OnGameLoaded()
     {
         Reset();
+        HookControls::Listen();
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             player->AddAnimationGraphEventSink(GraphSink::Get());
         }

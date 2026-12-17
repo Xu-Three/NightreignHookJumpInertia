@@ -7,5 +7,6 @@ namespace HookControls
     void ClearWindow();
     void Event(std::string_view tag);
     void Tick();
+    void Listen();
     void Reset();
 }

@@ -203,6 +203,17 @@ namespace HookPuppet
             const float finish = s.back + (s.jumpVisual ? 0.15f : 0.0f);
             if (t >= finish + 0.055f || t > 4.0f) {
                 HidePuppets(r);
+                // 快收已结束而待机爪头还在等旧时间轴。只接管当前机械的空白段，保持隐藏父节点与跳跃交接。
+                if (s.ground && !s.jumpVisual && t < 1.48f && g_track.launched && !r.headRest.empty() &&
+                    !HookContact::Interrupted(s.serial)) {
+                    auto* rest = r.headRest.back();
+                    if (rest && rest->parent && rest->parent->world.scale > .01f && rest->world.scale < .01f) {
+                        auto dock = rest->world;
+                        dock.scale = 1.25f * rest->parent->world.scale;
+                        Put(rest, dock);
+                    }
+                    return;
+                }
                 if (Settings::hookLog && g_track.logged)
                     logger::info("[钩索 #{}] 已收纳，惯性位移峰值 {:.2f}", s.serial, g_track.peak);
                 g_track.done = true;
