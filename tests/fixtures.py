@@ -23,9 +23,9 @@ def scene_unit(src):
 def contact_unit(src):
     def body(name):
         code = (src / name).read_text(encoding="utf-8-sig")
-        return code[unique(code, "namespace HookContact"):]
+        return code[unique(code, "namespace " + Path(name).stem):]
 
-    return body("HookContact.h") + "\n" + body("HookContact.cpp")
+    return "\n".join(body(name) for name in ("HookContact.h", "HookContact.cpp", "HookDrag.h", "HookDrag.cpp"))
 
 
 def velocity_unit(src):

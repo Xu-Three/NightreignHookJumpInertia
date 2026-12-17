@@ -9,7 +9,14 @@ namespace HookContact
     void Begin(std::uint32_t serial);
     bool AlignLaunch(std::uint32_t serial, float elapsed, float& launch);
     void Event(std::string_view tag);
-    void Expect(std::uint32_t serial, RE::FormID target);
+    struct ReturnHit
+    {
+        RE::ActorHandle actor;
+        RE::NiPoint3 position;
+    };
+    void Expect(std::uint32_t serial, RE::FormID target, bool allowReturn = false);
+    bool Reserve(std::uint32_t serial, RE::FormID target);  // 已经拉过或被格挡的对象，本发不再拉
+    std::vector<ReturnHit> TakeReturns(std::uint32_t serial);
     bool Active(std::uint32_t serial);
     bool Interrupted(std::uint32_t serial);
     bool Confirmed(std::uint32_t serial);
