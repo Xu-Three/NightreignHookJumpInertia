@@ -1,8 +1,8 @@
 # 追踪者技艺 · NightreignWylderSkills
 
-[![构建与离线回归](https://github.com/Xu-Three/NightreignHookJumpInertia/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Xu-Three/NightreignHookJumpInertia/actions/workflows/build.yml)
+[![构建与离线回归](https://github.com/Xu-Three/NightreignWylderSkills/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Xu-Three/NightreignWylderSkills/actions/workflows/build.yml)
 
-本公开仓库维护追踪者技艺的 SKSE 主插件 **`NightreignWylderSkills.dll`**。仓库名沿用已合并的独立补丁 `NightreignHookJumpInertia`。当前源码版本见 [version.txt](version.txt)，套件与其他插件可独立升版。
+本仓库维护《上古卷轴 5》追踪者技艺的 SKSE 主插件 **`NightreignWylderSkills.dll`**，支持钩爪射击（Claw Shot）和袭击桩柱（Onslaught Stake）。主插件版本见 [version.txt](version.txt)。
 
 ## 使用范围
 
@@ -11,7 +11,11 @@
 - 旧独立补丁 `NightreignHookJumpInertia.dll` 应保持禁用，避免重复处理惯性。主插件位置为配套 Mod 下的 `SKSE\Plugins\NightreignWylderSkills.dll`。
 - [INI 样例](NightreignWylderSkills.ini) 用于查阅配置。保留玩家已有设置，按需合并单项并重启游戏。诊断日志在文档目录的 `My Games\Skyrim Special Edition\SKSE\NightreignWylderSkills.log`。
 
-## 钩爪从施放到收回
+## 钩爪射击
+
+6.2.0 的地面快捷键在松手时发动。按住约 155 毫秒显示[落点准心](src/HookSight.cpp)。BFCO 地面首发在没有旧攻击时由[快捷键处理](src/HookHotkey.cpp)直接请求动作，确认开播后才结算消耗和冷却。追加、攻击中切招及空中施放沿用各自的入口。
+
+地面自由钩按飞行时间调整自拉。近点从开播约 0.335 秒开始加速，远点逐步过渡到 0.45 秒，且至少等爪头到点后 20 毫秒。红标不产生位移。锁定时只对去程实际碰到的锁定目标执行牵引或自拉，回程只造成伤害。
 
 | 阶段 | 代码及约束 |
 | --- | --- |
@@ -25,7 +29,7 @@
 
 ## 袭击桩柱的初爆和铺火
 
-5.2.0 候选需要同版 ESP、动作和配置。使用 1.5.97 配套的 Address Library。新 ESP 用 8C5 直接初爆，保留旧存档需要的记录。只有缺少 8C5 的旧 ESP 才沿用左手施法路径。请勿单独替换其中一项。
+请配套使用 6.2.0 的 ESP、动作和配置。当前 ESP 通过 `0x8C5` 直接触发初爆，并保留旧存档所需的记录。只有缺少该记录的旧 ESP 才沿用左手施法路径。
 
 - [PileOrigin](src/PileOrigin.cpp) 校正桩口。[PileImpact](src/PileImpact.cpp) 让物理和火焰共享一次原生范围、遮挡与距离判定。物理只在相应的武器增益判定中读取击发时的主手，火焰按单个敌人的效果实例计算。
 - [PilePower](src/PilePower.h) 在击发时读取等级。默认基础为 40 加等级减一，普通和空中两段各占一半，蓄力每段为基础的 75%，地火每秒为基础的 12.5%。可通过 [PileDamage 配置](NightreignWylderSkills.ini) 调整。
@@ -45,7 +49,7 @@
 
 1. [配置检查](tests/check.py) 对照版本文件、构建版本、日志版本、INI 与 [Settings](src/Settings.cpp) 的实际读取项。
 2. [离线回归](tests/regression.cpp) 编译插件的轨迹、选点、配置、施放与位移代码，以模拟相机、地面和配置输入检查边界条件。[场景测试](tests/test_scene.cpp) 分别用临时生成的弧线和无曲线时的直线复核发射器选择、收绳与模型切换。[接触测试](tests/test_contact.cpp) 重放去程、回程、连发和中断。[惯性测试](tests/test_velocity.cpp) 固定时钟，检查保持、交接、取消和超时。模拟测试不加载游戏，实际动画、物理回执、帧率及手感仍需实机验证。
-3. 工作流自动覆盖公开的 [ci-results 分支](https://github.com/Xu-Three/NightreignHookJumpInertia/tree/ci-results)。`status.txt` 的首项为 `success` 或 `failure`，第二项为完整源码提交号。`build.log` 保留日志末尾至多 60,000 字节。仅成功时包含主 DLL 及可用的 PDB。核对成功状态和目标提交号后再取件。构建成功不代表已正式发布或安装。
+3. 工作流自动覆盖公开的 [ci-results 分支](https://github.com/Xu-Three/NightreignWylderSkills/tree/ci-results)。`status.txt` 的首项为 `success` 或 `failure`，第二项为完整源码提交号。`build.log` 保留日志末尾至多 60,000 字节。仅成功时包含主 DLL 及可用的 PDB。核对成功状态和目标提交号后再取件。构建成功不代表已正式发布或安装。
 
 公开提交仅包含插件源码、构建与回归检查、配置样例和说明。请勿提交凭据、私人配置、游戏资源、存档、实机日志或录制文件。
 

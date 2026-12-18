@@ -36,7 +36,7 @@ target("NightreignWylderSkills")
     add_rules("commonlibsse-ng.plugin", {
         name = "NightreignWylderSkills",
         author = "Hyperionxu",
-        description = "Nightreign Wylder Skills: hook-shot aim / rope, hook-jump inertia, air pile-bunker blast"
+        description = "Nightreign Wylder Skills — Claw Shot and Onslaught Stake"
     })
     set_pcxxheader("src/pch.h")
     add_files("src/**.cpp")
