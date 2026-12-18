@@ -20,11 +20,8 @@ namespace HookTarget
         RE::EffectSetting*      g_cooldown2 = nullptr;
         bool                    g_tokenWarned = false;        // 旧令牌绕过冷却只警告一次（主循环访问）
 
-        RE::NiPoint3 Origin(RE::PlayerCharacter* player, std::uint32_t serial)
+        RE::NiPoint3 Estimate(RE::PlayerCharacter* player)
         {
-            // 预瞄不挂模型，也不借用上一发的爪口。只在本发出膛时查真实发射器。
-            RE::NiPoint3 origin;
-            if (serial && HookPuppet::ReadLaunchPoint(player, serial, origin)) return origin;
             const auto p = player->GetPosition();
             const float yaw = player->GetAngleZ();
             const float sn = std::sin(yaw), cs = std::cos(yaw);
@@ -127,9 +124,17 @@ namespace HookTarget
         return st;
     }
 
+    bool SampleOrigin(RE::PlayerCharacter* player, const State& target, HookAim::Shot& shot)
+    {
+        const bool ground = Settings::hookPuppet && !shot.fallback && target.serial == shot.serial && !target.airborne;
+        if (HookPuppet::ReadLaunchPoint(player, shot.serial, shot.origin, ground)) return true;
+        shot.origin = Estimate(player);
+        return !ground;
+    }
+
     bool Plan(RE::PlayerCharacter* player, const State& ts, HookAim::Shot& traj)
     {
-        const auto origin = Origin(player, traj.serial);
+        const auto origin = traj.serial ? traj.origin : Estimate(player);
         const bool locked = ts.target && (ts.pull || Settings::heavySnap || ts.airborne);
         RE::NiPoint3 anchor{};
         if (locked) {

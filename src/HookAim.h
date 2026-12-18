@@ -19,7 +19,7 @@ namespace HookAim
         bool                started = false;
         bool                hit = false;      // 轨迹碰到了东西（否则停在空中）
         RE::NiPoint3        origin{}, anchor{};
-        std::vector<Sample> path;             // 出膛后 τ 秒的位置（世界坐标，从估计出膛点算）
+        std::vector<Sample> path;             // 出膛后 τ 秒的位置（世界坐标，实发按本帧爪口计算）
         float               tEnd = 0.0f;      // 钩住 / 停住的 τ
         float               launch = 0.2f, release = 1.18f, back = 1.25f;
         bool                fired = false;    // 4.6.0：出膛回调已触发（Tick 幂等）

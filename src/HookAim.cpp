@@ -354,16 +354,19 @@ namespace HookAim
         TickBreak();
         TickAutoJump();
         Shot s;
-        if (!Get(s)) {
-            return;
-        }
+        if (!Get(s)) return;
         const float t = std::chrono::duration<float>(Clock::now() - s.start).count();
         if (s.fired) return Retract(s, t);
         if (t < s.launch) return;
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player) return;
+        const bool ready = HookTarget::SampleOrigin(player, g_target, s);
         {
             std::lock_guard l(g_lock);
             if (!g_cast.Pending(s.serial) || g_cast.shot.start != s.start) return;
-            if (!HookContact::AlignLaunch(s.serial, t, s.launch)) return;
+            if (!HookContact::AlignLaunch(s.serial, t, s.launch, ready)) return;
+            if (!ready && Settings::hookLog) logger::warn("[钩爪 #{}] 出膛模型未就绪，使用估计爪口", s.serial);
+            if (g_target.serial == s.serial && !g_target.airborne && !s.fallback) s.launch = t;
             g_cast.shot.launch = s.launch;
             g_cast.shot.fired = true;
             if (g_sight.serial == s.serial && g_sight.freeGround) {
@@ -376,10 +379,6 @@ namespace HookAim
         auto ts = std::exchange(g_target, HookTarget::State{});
         if (ts.serial != s.serial) ts = {};
         if (HookContact::Interrupted(s.serial)) return;
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!player) {
-            return;
-        }
         HookTarget::CheckToken(player, s.serial, ts.cooldownAtCast);
 
         auto& traj = s;

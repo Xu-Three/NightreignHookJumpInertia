@@ -7,7 +7,7 @@ namespace HookContact
     void Install();
     void Reset();
     void Begin(std::uint32_t serial);
-    bool AlignLaunch(std::uint32_t serial, float elapsed, float& launch);
+    bool AlignLaunch(std::uint32_t serial, float elapsed, float& launch, bool ready = true);
     void Event(std::string_view tag);
     void Expect(std::uint32_t serial, RE::FormID target);
     bool Active(std::uint32_t serial);

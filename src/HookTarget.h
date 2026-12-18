@@ -16,6 +16,7 @@ namespace HookTarget
 
     void OnDataLoaded(RE::TESDataHandler* data);
     State Select(RE::PlayerCharacter* player, State state);
+    bool SampleOrigin(RE::PlayerCharacter* player, const State& target, HookAim::Shot& shot);
     // 预瞄与实发共用选点。预览用角色局部偏移，出膛从本发爪口复测。
     bool Plan(RE::PlayerCharacter* player, const State& state, HookAim::Shot& shot);
     State Resolve(std::uint32_t serial, HookAim::Clock::time_point cast);

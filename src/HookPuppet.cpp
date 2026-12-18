@@ -392,22 +392,19 @@ namespace HookPuppet
         g_track = {};
     }
 
-    bool ReadLaunchPoint(RE::PlayerCharacter* player, std::uint32_t serial, RE::NiPoint3& out)
+    bool ReadLaunchPoint(RE::PlayerCharacter* player, std::uint32_t serial, RE::NiPoint3& out, bool requireFlight)
     {
         if (!Settings::hookPuppet) return false;
-        // 仅在确定出膛的那一帧找最新发射器。后续特效可能替换整棵树，绝不跨 Tick 借用节点。
+        // 地面提前出膛时，挂接发射器、爪头和抽出收纳爪的时刻可能不同。只使用同一帧的可见爪口。
         if (auto* tree = player->Get3D(false)) {
-            bool found = false;
-            RE::BSVisit::TraverseScenegraphObjects(tree, [&](RE::NiAVObject* obj) {
-                if (obj->name.c_str() && std::string_view(obj->name.c_str()) == "NWS_LaunchPt") {
-                    out = obj->world.translate;
-                    found = true;
-                }
-                return RE::BSVisit::BSVisitControl::kContinue;
-            });
-            if (found) return true;
+            const auto r = Collect(tree);
+            if (r.launch) {
+                out = r.launch->world.translate;
+                return !requireFlight || (r.launch->world.scale > .01f && r.ropeRoot &&
+                    r.launch->parent == r.ropeRoot->parent && !r.puppets.empty());
+            }
         }
-        if (serial != g_track.serial || !g_track.hasLaunch) return false;
+        if (requireFlight || serial != g_track.serial || !g_track.hasLaunch) return false;
         out = g_track.lastLaunch;
         return true;
     }

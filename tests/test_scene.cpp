@@ -153,6 +153,18 @@ int main(int argc,char** argv) {
         assert(refs.puppets.size()==2);
         assert(refs.launch==active.launch);
         if(mode%3!=2)assert(refs.dockPool[0]==active.shortBars[0]);
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        RE::NiPoint3 probe{};
+        active.launch->world.scale = .001f;
+        assert(!ReadLaunchPoint(player, state.serial, probe, true));
+        assert(ReadLaunchPoint(player, state.serial, probe, false));
+        active.launch->world.scale = 1.f;
+        active.mouth->name = "未挂接";
+        assert(!ReadLaunchPoint(player, state.serial, probe, true));
+        active.mouth->name = "NWS_RopeRoot";
+        active.head->name = prior.head->name = "未挂接";
+        assert(!ReadLaunchPoint(player, state.serial, probe, true));
+        active.head->name = prior.head->name = "NWS_PHead";
         for(int j=0;j<=183;j++){
             double now=j/120.;
             Clock::stamp=Clock::time_point{}+std::chrono::microseconds(int(now*1e6));
@@ -161,7 +173,7 @@ int main(int argc,char** argv) {
                 // 出膛前改变发射器位置，应使用最新实例的即时坐标。
                 active.launch->world.translate.y = 13;
                 RE::NiPoint3 position{};
-                assert(ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial, position));
+                assert(ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial, position, true));
                 assert(position.y == 13 && RE::BSVisit::scans == 1);
                 launchScans += RE::BSVisit::scans;
                 state.path = { { 0, position }, { .15f, { 3, 1000, 110 } } };
@@ -218,10 +230,11 @@ int main(int argc,char** argv) {
         Compute();
         root->children.clear();
         RE::NiPoint3 last{};
-        assert(ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial, last) && last.y == 13);
-        assert(!ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial + 1, last));
+        assert(!ReadLaunchPoint(player, state.serial, last, true));
+        assert(ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial, last, false) && last.y == 13);
+        assert(!ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial + 1, last, false));
         Reset();
-        assert(!ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial, last));
+        assert(!ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial, last, false));
     }
     assert(startupScans == 90 && launchScans == 6);
     std::printf("scene: %s, 6 cases, %d startup scans, %d launch scans, handoff and reset OK\n",

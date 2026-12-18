@@ -289,6 +289,17 @@ int main(){
         Begin(45);
         Event("staggerStart");
         assert(AlignLaunch(45,.140f,launch) && launch==.120f && Interrupted(45));
+        // 碰撞先到而机械尚未挂上。不能借上一帧的模型起飞，也不能无限期等待。
+        Begin(46);
+        Event("Collision_AttackStart");
+        launch=.080f;
+        assert(!AlignLaunch(46,.083f,launch,false));
+        assert(!AlignLaunch(46,.106f,launch,false));
+        assert(AlignLaunch(46,t,launch,true) && launch==t);
+        Begin(47);
+        Event("Collision_AttackStart");
+        assert(!AlignLaunch(47,.102f,launch,false));
+        assert(AlignLaunch(47,.221f,launch,false) && launch==.221f);
         Reset();
     }
     // 读档前已经拿到旧模型的 Pose。即使复用序号也不得在新动作里提交旧帧。

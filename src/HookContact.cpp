@@ -145,13 +145,13 @@ namespace HookContact
         changed = true;
     }
 
-    bool AlignLaunch(std::uint32_t serial, float elapsed, float& launch)
+    bool AlignLaunch(std::uint32_t serial, float elapsed, float& launch, bool ready)
     {
         std::lock_guard l(mutex);
         if (state.serial != serial || state.blocked) return true;
         // 追加恰遇命中停顿时，剪辑已开播而 0.037 s 的碰撞起手仍没到。
-        // 只在原有的起手接收期内等。第一帧从手边出发，避免先飞进近处的目标再生成刚体。
-        if (!state.armed && elapsed < .220f) {
+        // 真实爪口与碰撞共用原有的起手接收期。两者任一迟到，第一帧仍从手边出发。
+        if ((!state.armed || !ready) && elapsed < .220f) {
             state.waiting = true;
             return false;
         }
