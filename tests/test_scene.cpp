@@ -236,6 +236,36 @@ int main(int argc,char** argv) {
         Reset();
         assert(!ReadLaunchPoint(RE::PlayerCharacter::GetSingleton(), state.serial, last, false));
     }
+    // 上一套仍可见、新一套尚未打开时不能借用。再验证只翻转一侧和同时翻转两侧。
+    for (int order = 0; order < 4; ++order) {
+        Reset();
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* root = player->Get3D(false);
+        root->children.clear();
+        all.clear();
+        Effect first, next;
+        first.build(root);
+        first.launch->world.translate.y = -44;
+        RE::NiPoint3 probe{};
+        assert(ReadLaunchPoint(player, 501, probe, true) && probe.y == -44);
+        next.build(root);
+        if (order&1) std::swap(root->children[0],root->children[2]);
+        if (order&2) std::swap(root->children[1],root->children[3]);
+        next.launch->world.scale = .001f;
+        assert(!ReadLaunchPoint(player, 502, probe, true));
+        first.launch->world.scale = .001f;
+        next.launch->world.scale = 1.f;
+        next.mouth->name = "未挂接";
+        assert(!ReadLaunchPoint(player, 502, probe, true));
+        next.mouth->name = "NWS_RopeRoot";
+        assert(ReadLaunchPoint(player, 502, probe, true) && probe.y == 12);
+        auto refs = Collect(root,502);
+        assert(refs.launch == next.launch && refs.ropeRoot == next.mouth);
+        assert(refs.dockPool[0] == next.shortBars[0] && refs.puppets.back().head == next.head);
+        assert(refs.puppets.front().head == first.head);
+        Reset();
+        assert(!mounted.serial && !mounted.launch && !mounted.head);
+    }
     assert(startupScans == 90 && launchScans == 6);
     std::printf("scene: %s, 6 cases, %d startup scans, %d launch scans, handoff and reset OK\n",
         argc == 2 ? "curve" : "fallback", startupScans, launchScans);

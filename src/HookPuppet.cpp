@@ -51,6 +51,19 @@ namespace HookPuppet
             RE::NiTransform local, world;
         };
 
+        // 只在主循环内按标识比较，不跨帧引用节点。场景卸载时与轨迹一起丢弃。
+        struct Mount
+        {
+            std::uint32_t serial{};
+            std::uintptr_t launch{}, head{};
+
+            bool Prefer(RE::NiAVObject* node, std::uint32_t shot, std::uintptr_t id) const
+            {
+                if (!shot || !serial) return false;
+                const bool same = reinterpret_cast<std::uintptr_t>(node) == id;
+                return serial == shot ? same : !same;
+            }
+        } mounted;
         Track              g_track;
         std::vector<Write> g_writes;
 
@@ -91,10 +104,10 @@ namespace HookPuppet
 
         bool Digit(char ch) { return ch >= '0' && ch <= '9'; }
 
-        Refs Collect(RE::NiAVObject* a_root)
+        Refs Collect(RE::NiAVObject* a_root, std::uint32_t serial = 0)
         {
             Refs r;
-            RE::NiAVObject* visible = nullptr;
+            RE::NiAVObject* selected = nullptr;
             RE::BSVisit::TraverseScenegraphObjects(a_root, [&](RE::NiAVObject* a_obj) {
                 const std::string_view n = a_obj->name.c_str() ? a_obj->name.c_str() : "";
                 if (!n.starts_with("NWS_")) {
@@ -113,7 +126,7 @@ namespace HookPuppet
                     r.ropeRoot = a_obj;
                 } else if (n == "NWS_LaunchPt") {
                     r.launch = a_obj;
-                    if (a_obj->world.scale > .01f) visible = a_obj;
+                    if (mounted.Prefer(a_obj, serial, mounted.launch)) selected = a_obj;
                 } else if (n == "NWS_HookHeadRest") {
                     r.headRest.push_back(a_obj);
                 } else if (n.size() == 14 && n.starts_with("NWS_DockRope") &&
@@ -123,13 +136,24 @@ namespace HookPuppet
                 }
                 return RE::BSVisit::BSVisitControl::kContinue;
             });
-            // 并存的旧机械可能排在可见机械后面。只在最后一套已隐藏时，改用
-            // 本帧可见爪口和它的同级绳根。所有机械均隐藏时维持原来的等待和收纳。
-            if (visible && visible != r.launch && visible->parent) {
-                for (auto& child : visible->parent->GetChildren()) {
-                    if (child && child->name == std::string_view("NWS_RopeRoot")) {
-                        r.launch = visible;
-                        r.ropeRoot = child.get();
+            // 特效释放会留下可复用的槽位，遍历末尾不一定是本发。两侧挂点的顺序也可能不同。
+            // 没有前次记录时沿用原选取逻辑。新机械未展开时等待，不能借用旧机械的可见爪口。
+            if (selected && selected != r.launch) {
+                r.launch = selected;
+                r.ropeRoot = nullptr;
+                if (auto* parent = selected->parent) {
+                    for (auto& child : parent->GetChildren()) {
+                        if (child && child->name == std::string_view("NWS_RopeRoot")) {
+                            r.ropeRoot = child.get();
+                            break;
+                        }
+                    }
+                }
+            }
+            if (r.puppets.size() > 1) {
+                for (auto it = r.puppets.rbegin(); it != r.puppets.rend(); ++it) {
+                    if (mounted.Prefer(it->head, serial, mounted.head)) {
+                        if (it != r.puppets.rbegin()) std::swap(*it, r.puppets.back());
                         break;
                     }
                 }
@@ -206,7 +230,8 @@ namespace HookPuppet
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* tree = player ? player->Get3D(false) : nullptr;
             if (!tree) return;
-            auto r = Collect(tree);
+            // 只有实际读取过本发地面爪口才固定实例。空中和未出膛的取样保持原顺序。
+            auto r = Collect(tree, s.serial == mounted.serial ? s.serial : 0);
             // 起手阶段复用绘制本来就要做的收集，跨帧只保留坐标。
             if (!s.fired && r.launch) {
                 g_track.lastLaunch = r.launch->world.translate;
@@ -406,6 +431,7 @@ namespace HookPuppet
     void Reset()
     {
         g_writes.clear();
+        mounted = {};
         g_track = {};
     }
 
@@ -414,11 +440,15 @@ namespace HookPuppet
         if (!Settings::hookPuppet) return false;
         // 地面提前出膛时，挂接发射器、爪头和抽出收纳爪的时刻可能不同。只使用同一帧的可见爪口。
         if (auto* tree = player->Get3D(false)) {
-            const auto r = Collect(tree);
+            const auto r = Collect(tree, requireFlight ? serial : 0);
             if (r.launch) {
                 out = r.launch->world.translate;
-                return !requireFlight || (r.launch->world.scale > .01f && r.ropeRoot &&
-                    r.launch->parent == r.ropeRoot->parent && !r.puppets.empty());
+                if (!requireFlight) return true;
+                if (r.launch->world.scale <= .01f || !r.ropeRoot ||
+                    r.launch->parent != r.ropeRoot->parent || r.puppets.empty()) return false;
+                mounted = { serial, reinterpret_cast<std::uintptr_t>(r.launch),
+                            reinterpret_cast<std::uintptr_t>(r.puppets.back().head) };
+                return true;
             }
         }
         if (requireFlight || serial != g_track.serial || !g_track.hasLaunch) return false;
