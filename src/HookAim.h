@@ -43,7 +43,7 @@ namespace HookAim
     void OnDataLoaded();     // 查找标记，注册效果施加事件
     void Reset();            // 切换存档前撤销本发，不重用旧序号
     void OnGameLoaded();     // 给玩家挂动画事件监听（剪辑开始事件）
-    bool Get(Shot& a_out);   // 已对齐起手的施放。原生起手必须收到开播事件，脚本入口保留 fStartFallback
+    bool Get(Shot& a_out);   // 已对齐起手的施放。BFCO 快捷交接必须收到开播事件，旧入口保留 fStartFallback
     bool IsPending(std::uint32_t serial); // 延迟任务只能操作尚未出膛的当前一发
     // 4.6.0：主循环每帧（HookPuppet 的帧钩子）驱动平滑牵引与出膛回调，独立于 ARTO 木偶实例
     void Tick();

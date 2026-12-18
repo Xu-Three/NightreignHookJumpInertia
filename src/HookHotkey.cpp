@@ -1,4 +1,5 @@
 #include "HookHotkey.h"
+#include "CastSwitch.h"
 #include "HookAim.h"
 #include "HookPull.h"
 #include "HookSight.h"
@@ -55,6 +56,7 @@ namespace HookHotkey
         int suppressed = -1;
         Clock::time_point last{};
         unsigned waitFrames{};
+        std::uint32_t pendingCost{};
 
         // 仅持有引擎模型库的两个原型。读档时替换，不引用玩家骨架、控制器或活动特效。
         RE::NiPointer<RE::NiNode> launcher, grapple;
@@ -134,7 +136,11 @@ namespace HookHotkey
             const bool switching = forms.direct && pay == forms.first && PreviousAttack(player);
             if (!resumed && (second || switching)) {
                 waitFrames = 1;
-                player->NotifyAnimationGraph(RE::BSFixedString("attackStop"));
+                // BFCO 普攻用即时退出。普通混合会把上一招的 ADTF 事件带到新窗口，
+                // 实跑冲刺重击还可能继续播放旧动作。桩柱和免费追加沿用已验证的退出方式。
+                const bool instant = switching && !CastSwitch::PileActive(player);
+                player->NotifyAnimationGraph(RE::BSFixedString(instant ? "PowerAttackStop" : "attackStop"));
+                if (instant) player->NotifyAnimationGraph(RE::BSFixedString("IdleStop"));
                 return;
             }
             const auto waited = waitFrames;
@@ -162,13 +168,34 @@ namespace HookHotkey
                     if (serial) {
                         if (Settings::hookLog && resumed && pay == forms.first)
                             logger::info("[换招起手 #{}] 旧攻击已退出，等待 {} 帧", serial, waited - 1);
+                        if (pay == forms.first) pendingCost = serial;
                         HookAim::ResolveHotkey(serial, direct);
                     } else logger::warn("[预瞄] 未同步收到地面标记，本次不重复施法");
+                    if (pay == forms.first) return;
                 } else {
                     cast(forms.fire);
                 }
             }
             cast(pay);
+        }
+
+        // 仅 BFCO 快捷首发。动画线程不施法，主线程取到真实开播后再支付一次。
+        // 延迟标记、超时撤销、被其他招替换或读档均不得给下一发补扣。
+        void PayStarted()
+        {
+            if (!pendingCost) return;
+            if (pendingCost != HookAim::CurrentSerial()) {
+                pendingCost = 0;
+                return;
+            }
+            HookAim::Shot shot;
+            if (!HookAim::Get(shot) || shot.serial != pendingCost || shot.fallback) return;
+            auto* player = Player::GetSingleton();
+            auto* caster = player ? player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant) : nullptr;
+            if (!caster) return;
+            pendingCost = 0;
+            caster->CastSpellImmediate(forms.first, false, player, 1.f, false, 0.f, player);
+            if (Settings::hookLog) logger::info("[首发结算 #{}] 已开播", shot.serial);
         }
     }
 
@@ -233,6 +260,7 @@ namespace HookHotkey
 
     void Tick()
     {
+        PayStarted();
         if (hold.code < 0) return;
         auto* player = Player::GetSingleton();
         if (interrupt || !Ready(player) || hold.prior != HookAim::CurrentSerial() || HookPull::IsInAir())
@@ -259,6 +287,7 @@ namespace HookHotkey
         interrupt = false;
         hold = {};
         last = {};
+        pendingCost = 0;
         launcher = {};
         grapple = {};
         waitFrames = 0;

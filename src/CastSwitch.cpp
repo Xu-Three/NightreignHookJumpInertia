@@ -185,6 +185,21 @@ namespace CastSwitch
         ready = takeoff = {};
     }
 
+    bool PileActive(RE::PlayerCharacter* player)
+    {
+        auto* target = player ? player->AsMagicTarget() : nullptr;
+        auto* list = target ? target->GetActiveEffectList() : nullptr;
+        if (!list) return false;
+        using Flag = RE::ActiveEffect::Flag;
+        for (auto* effect : *list) {
+            if (!effect || effect->flags.any(Flag::kDispelled) || effect->flags.any(Flag::kInactive)) continue;
+            auto* base = effect->GetBaseObject();
+            if (base && base->GetFormID() && std::find(pile.begin(), pile.end(), base->GetFormID()) != pile.end())
+                return true;
+        }
+        return false;
+    }
+
     void TickView()
     {
         const auto next = requested.exchange(View::none);
