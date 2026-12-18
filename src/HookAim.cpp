@@ -20,6 +20,7 @@ namespace HookAim
         RE::EffectSetting* g_marker = nullptr;
         std::mutex         g_lock;
         Cast               g_cast;
+        thread_local bool  onFrameThread{};
         Clock::time_point  g_sightUntil{};
         Shot               g_sight;  // 只有坐标与时刻，不跨帧持有场景节点
         HookTarget::State  g_target;  // 主线程写入和消费，按序号交接
@@ -96,9 +97,8 @@ namespace HookAim
             RE::BSEventNotifyControl ProcessEvent(const RE::TESMagicEffectApplyEvent* a_event,
                 RE::BSTEventSource<RE::TESMagicEffectApplyEvent>*) override
             {
-                if (!a_event || !g_marker || a_event->magicEffect != g_marker->GetFormID()) {
+                if (!a_event || !g_marker || a_event->magicEffect != g_marker->GetFormID())
                     return RE::BSEventNotifyControl::kContinue;
-                }
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 if (!player || a_event->target.get() != player) {
                     return RE::BSEventNotifyControl::kContinue;
@@ -333,10 +333,10 @@ namespace HookAim
     void ResolveHotkey(std::uint32_t previous)
     {
         // B10 返回后才能继续施放锁敌标记。B08 未同步到达或输入不在主线程时仍走原任务。
-        const auto* main = RE::Main::GetSingleton();
-        if (!main || main->threadID != GetCurrentThreadId()) return;
         const auto serial = CurrentSerial();
-        if (serial && serial != previous) ResolveTarget(serial);
+        const bool same = onFrameThread;
+        if (Settings::hookLog) logger::info("[预瞄] 松开回读 {}→{}，主循环线程 {}", previous, serial, same);
+        if (same && serial && serial != previous) ResolveTarget(serial);
     }
 
     void SightNext(Shot preview)
@@ -352,6 +352,7 @@ namespace HookAim
 
     void Tick()
     {
+        onFrameThread = true;
         if (g_dragCancel.exchange(false)) {
             HookDrag::Reset();
             if (g_target.serial && !IsPending(g_target.serial)) g_target = {};

@@ -207,6 +207,7 @@ namespace HookControls
 
     void Listen()
     {
+        HookHotkey::PrepareModels();
         // 存档就绪后登记，此时引擎与动作框架都已构造各自的按键监听。
         auto* input = RE::BSInputDeviceManager::GetSingleton();
         if (input) input->PrependEventSink(&sink);

@@ -33,26 +33,8 @@ namespace HookHotkey
         Clock::time_point last{};
         unsigned waitFrames{};
 
-        // 只保留引擎模型库的原型。按下不挂特效、不取玩家骨架、不启动机械动画。
-        // 首帧从主循环预读，不在按键队列做磁盘访问。松开给正常挂接留出时间。
-        struct Models
-        {
-            RE::NiPointer<RE::NiNode> launcher, grapple;
-            Clock::time_point until{};
-            bool tried{};
-
-            void Prepare()
-            {
-                if (tried || !Settings::hookPuppet) return;
-                tried = true;
-                const auto before = Clock::now();
-                const RE::BSModelDB::DBTraits::ArgsType args{};
-                RE::BSModelDB::Demand("RuneMagic\\NWSHookLauncherGround.nif", launcher, args);
-                RE::BSModelDB::Demand("RuneMagic\\NWSHookGrappleGround.nif", grapple, args);
-                if (Settings::hookLog) logger::info("[预瞄] 预读机械 {}/{}，耗时 {:.2f} ms", !!launcher, !!grapple,
-                    std::chrono::duration<float, std::milli>(Clock::now() - before).count());
-            }
-        } models;
+        // 仅持有引擎模型库的两个原型。读档时替换，不引用玩家骨架、控制器或活动特效。
+        RE::NiPointer<RE::NiNode> launcher, grapple;
 
         bool Valid(int slot, Player* player)
         {
@@ -101,7 +83,6 @@ namespace HookHotkey
             if (hold.code < 0) return;
             waitFrames = 0;
             const bool aiming = hold.aiming;
-            models = {};
             hold = {};
             if (aiming) HookSight::Reset();
             if (Settings::hookLog) logger::info("[预瞄] 取消，{}", why);
@@ -125,7 +106,6 @@ namespace HookHotkey
                 return;
             }
             waitFrames = 0;
-            models.until = now + 350ms;
             const auto h = hold;
             hold = {};
             auto sight = h.aiming ? HookSight::End() : HookAim::Shot{};
@@ -207,10 +187,7 @@ namespace HookHotkey
 
     void Tick()
     {
-        if (hold.code < 0) {
-            if (models.tried && Clock::now() >= models.until) models = {};
-            return;
-        }
+        if (hold.code < 0) return;
         auto* player = Player::GetSingleton();
         if (interrupt || !Ready(player) || hold.prior != HookAim::CurrentSerial() || HookPull::IsInAir())
             return Cancel("中断");
@@ -218,7 +195,6 @@ namespace HookHotkey
             if (++waitFrames >= 3) Fire(player);
             return;
         }
-        models.Prepare();
         const auto elapsed = Clock::now() - hold.start;
         if (elapsed < 155ms) return;
         if (!hold.aiming) {
@@ -233,10 +209,23 @@ namespace HookHotkey
         interrupt = false;
         hold = {};
         last = {};
-        models = {};
+        launcher = {};
+        grapple = {};
         waitFrames = 0;
         suppressed = -1;
         HookSight::Reset();
+    }
+
+    void PrepareModels()
+    {
+        if (!forms.token || !Settings::hookPuppet) return;
+        // 每次短按临时读取会阻塞输入帧。利用读档阶段准备，长按、取消和连发共用。
+        const auto before = Clock::now();
+        const RE::BSModelDB::DBTraits::ArgsType args{};
+        RE::BSModelDB::Demand("RuneMagic\\NWSHookLauncherGround.nif", launcher, args);
+        RE::BSModelDB::Demand("RuneMagic\\NWSHookGrappleGround.nif", grapple, args);
+        if (Settings::hookLog) logger::info("[预瞄] 预读机械 {}/{}，耗时 {:.2f} ms", !!launcher, !!grapple,
+            std::chrono::duration<float, std::milli>(Clock::now() - before).count());
     }
 
     void Load(RE::TESDataHandler* data)
