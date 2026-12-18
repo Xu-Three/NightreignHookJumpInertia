@@ -4,6 +4,7 @@
 #include "HookPull.h"
 #include "HookSight.h"
 #include "Settings.h"
+#include <utility>
 
 namespace HookHotkey
 {
@@ -50,12 +51,15 @@ namespace HookHotkey
             bool aiming{};
             bool free{};
             std::uint32_t prior{};
+            Clock::time_point released{};
+            HookAim::Shot sight{};
+            unsigned wait{};
+            bool sprint{};
         } hold;
 
         std::atomic<bool> interrupt{};
         int suppressed = -1;
         Clock::time_point last{};
-        unsigned waitFrames{};
         std::uint32_t pendingCost{};
 
         // 仅持有引擎模型库的两个原型。读档时替换，不引用玩家骨架、控制器或活动特效。
@@ -106,17 +110,16 @@ namespace HookHotkey
         void Cancel(const char* why)
         {
             if (hold.code < 0) return;
-            waitFrames = 0;
-            const bool aiming = hold.aiming;
+            const bool aiming = hold.aiming && !hold.wait;
             hold = {};
             if (aiming) HookSight::Reset();
             if (Settings::hookLog) logger::info("[预瞄] 取消，{}", why);
         }
 
-        bool PreviousAttack(Player* player)
+        const RE::BGSAttackData* PreviousAttack(Player* player)
         {
             auto* process = player->GetActorRuntimeData().currentProcess;
-            return process && process->high && process->high->attackData;
+            return process && process->high ? process->high->attackData.get() : nullptr;
         }
 
         void Fire(Player* player, bool resumed = false)
@@ -132,24 +135,25 @@ namespace HookHotkey
             if (!caster) return Cancel("施法器不可用");
             // 旧攻击的 attackStop 可能晚于新剪辑开播，误关派生窗。同为冲刺重击时还会吞掉起手。
             // 只在松键后交接。此时不支付，也不再更新准心，等退出时复查本次按键与施放条件。
+            if (!resumed) {
+                hold.released = now;
+                if (hold.aiming) hold.sight = HookSight::End();
+            }
             const bool second = pay == forms.second && hold.prior && now - last < 3200ms;
-            const bool switching = forms.direct && pay == forms.first && PreviousAttack(player);
-            if (!resumed && (second || switching)) {
-                waitFrames = 1;
+            auto* previous = forms.direct && pay == forms.first ? PreviousAttack(player) : nullptr;
+            if (!resumed && (second || previous)) {
+                hold.wait = 1;
                 // BFCO 普攻用即时退出。普通混合会把上一招的 ADTF 事件带到新窗口，
                 // 实跑冲刺重击还可能继续播放旧动作。桩柱和免费追加沿用已验证的退出方式。
-                const bool instant = switching && !CastSwitch::PileActive(player);
+                const bool instant = previous && !CastSwitch::PileActive(player);
+                hold.sprint = instant && previous->event == std::string_view("attackPowerStart_Sprint");
                 player->NotifyAnimationGraph(RE::BSFixedString(instant ? "PowerAttackStop" : "attackStop"));
                 if (instant) player->NotifyAnimationGraph(RE::BSFixedString("IdleStop"));
                 return;
             }
-            const auto waited = waitFrames;
-            waitFrames = 0;
-            const auto h = hold;
-            hold = {};
-            auto sight = h.aiming ? HookSight::End() : HookAim::Shot{};
+            auto h = std::exchange(hold, Hold{});
             if (Settings::hookLog) logger::info("[预瞄] 松开槽 {}，按住 {} ms，{}，{}",
-                h.slot + 1, std::chrono::duration_cast<std::chrono::milliseconds>(now - h.start).count(),
+                h.slot + 1, std::chrono::duration_cast<std::chrono::milliseconds>(h.released - h.start).count(),
                 h.aiming ? "瞄准" : "快发", pay == forms.second ? "追加" : pay == forms.first ? "首发" : "拒绝");
             auto cast = [&](RE::SpellItem* spell) {
                 caster->CastSpellImmediate(spell, false, player, 1.f, false, 0.f, player);
@@ -157,7 +161,7 @@ namespace HookHotkey
             if (pay == forms.first || pay == forms.second) {
                 last = now;
                 cast(forms.art);
-                HookAim::SightNext(std::move(sight));
+                HookAim::SightNext(std::move(h.sight));
                 // 普通首发快起，交接和追加保留 B01。引擎接收 PlayIdle 并不保证切换了攻击。
                 const bool direct = forms.direct && !resumed && pay == forms.first && !HookPull::IsInAir();
                 if (direct || (forms.direct && resumed)) {
@@ -166,8 +170,11 @@ namespace HookHotkey
                     const auto serial = delivery.serial;
                     delivery = {};
                     if (serial) {
-                        if (Settings::hookLog && resumed && pay == forms.first)
-                            logger::info("[换招起手 #{}] 旧攻击已退出，等待 {} 帧", serial, waited - 1);
+                        if (Settings::hookLog && resumed && pay == forms.first) {
+                            if (h.sprint) logger::info("[换招起手 #{}] 冲刺重击已退出，等待 {} ms", serial,
+                                std::chrono::duration_cast<std::chrono::milliseconds>(now - h.released).count());
+                            else logger::info("[换招起手 #{}] 旧攻击已退出，等待 {} 帧", serial, h.wait - 1);
+                        }
                         if (pay == forms.first) pendingCost = serial;
                         HookAim::ResolveHotkey(serial, direct);
                     } else logger::warn("[预瞄] 未同步收到地面标记，本次不重复施法");
@@ -218,7 +225,7 @@ namespace HookHotkey
         if (code == suppressed && !key->IsDown()) {
             if (!key->IsPressed()) {
                 suppressed = -1;
-                if (hold.code == code && !waitFrames) Fire(player);
+                if (hold.code == code && !hold.wait) Fire(player);
             }
             return true;
         }
@@ -265,11 +272,17 @@ namespace HookHotkey
         auto* player = Player::GetSingleton();
         if (interrupt || !Ready(player) || hold.prior != HookAim::CurrentSerial() || HookPull::IsInAir())
             return Cancel("中断");
-        if (waitFrames) {
-            if (++waitFrames < 3) return;
+        if (hold.wait) {
+            if (++hold.wait < 3) return;
             if (forms.direct && !hold.free && PreviousAttack(player)) {
-                if (waitFrames >= 7) Cancel("旧攻击未退出");
+                if (hold.wait >= 7) Cancel("旧攻击未退出");
                 return;
+            }
+            if (hold.sprint) {
+                // 同一冲刺重击再入，攻击记录已空时仍可能重播旧片。仅此分支让出选片时间。
+                const auto gap = Clock::now() - hold.released;
+                if (gap < 240ms) return;
+                if (gap > 420ms) return Cancel("冲刺交接超时");
             }
             return Fire(player, true);
         }
@@ -290,7 +303,6 @@ namespace HookHotkey
         pendingCost = 0;
         launcher = {};
         grapple = {};
-        waitFrames = 0;
         suppressed = -1;
         HookSight::Reset();
     }
