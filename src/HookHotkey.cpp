@@ -54,13 +54,18 @@ namespace HookHotkey
             Clock::time_point released{};
             HookAim::Shot sight{};
             unsigned wait{};
-            bool sprint{};
+            bool switching{}, sprint{};
         } hold;
 
         std::atomic<bool> interrupt{};
         int suppressed = -1;
         Clock::time_point last{};
-        std::uint32_t pendingCost{};
+        std::uint32_t branched{};
+        struct PaymentDue
+        {
+            std::uint32_t serial{};
+            RE::SpellItem* spell{};
+        } pendingCost;
 
         // 仅持有引擎模型库的两个原型。读档时替换，不引用玩家骨架、控制器或活动特效。
         RE::NiPointer<RE::NiNode> launcher, grapple;
@@ -139,14 +144,16 @@ namespace HookHotkey
                 hold.released = now;
                 if (hold.aiming) hold.sight = HookSight::End();
             }
-            const bool second = pay == forms.second && hold.prior && now - last < 3200ms;
-            auto* previous = forms.direct && pay == forms.first ? PreviousAttack(player) : nullptr;
-            if (!resumed && (second || previous)) {
+            const bool chain = pay == forms.second && hold.prior && now - last < 3200ms;
+            auto* previous = forms.direct && (pay == forms.first || pay == forms.second) ? PreviousAttack(player) : nullptr;
+            if (!resumed && (chain || previous)) {
                 hold.wait = 1;
-                // BFCO 普攻用即时退出。普通混合会把上一招的 ADTF 事件带到新窗口，
-                // 实跑冲刺重击还可能继续播放旧动作。桩柱和免费追加沿用已验证的退出方式。
-                const bool instant = previous && !CastSwitch::PileActive(player);
-                hold.sprint = instant && previous->event == std::string_view("attackPowerStart_Sprint");
+                // 钩爪和冲刺重击共用攻击记录。只有上一钩真正派生后，才把连发中的同名记录当重击。
+                // 窗口已过或两钩间夹了普攻时仍检查当前攻击，不依赖付费与否。
+                const bool power = previous && previous->event == std::string_view("attackPowerStart_Sprint");
+                hold.switching = previous && !(chain && power && branched != hold.prior);
+                const bool instant = hold.switching && !CastSwitch::PileActive(player);
+                hold.sprint = instant && power;
                 player->NotifyAnimationGraph(RE::BSFixedString(instant ? "PowerAttackStop" : "attackStop"));
                 if (instant) player->NotifyAnimationGraph(RE::BSFixedString("IdleStop"));
                 return;
@@ -164,45 +171,45 @@ namespace HookHotkey
                 HookAim::SightNext(std::move(h.sight));
                 // 普通首发快起，交接和追加保留 B01。引擎接收 PlayIdle 并不保证切换了攻击。
                 const bool direct = forms.direct && !resumed && pay == forms.first && !HookPull::IsInAir();
-                if (direct || (forms.direct && resumed)) {
+                if (forms.direct) {
                     delivery = { true, 0 };
                     cast(direct ? forms.direct : forms.fire);
                     const auto serial = delivery.serial;
                     delivery = {};
                     if (serial) {
-                        if (Settings::hookLog && resumed && pay == forms.first) {
+                        if (Settings::hookLog && h.switching) {
                             if (h.sprint) logger::info("[换招起手 #{}] 冲刺重击已退出，等待 {} ms", serial,
                                 std::chrono::duration_cast<std::chrono::milliseconds>(now - h.released).count());
                             else logger::info("[换招起手 #{}] 旧攻击已退出，等待 {} 帧", serial, h.wait - 1);
                         }
-                        if (pay == forms.first) pendingCost = serial;
+                        pendingCost = { serial, pay };
                         HookAim::ResolveHotkey(serial, direct);
                     } else logger::warn("[预瞄] 未同步收到地面标记，本次不重复施法");
-                    if (pay == forms.first) return;
-                } else {
-                    cast(forms.fire);
+                    return;
                 }
+                cast(forms.fire);
             }
             cast(pay);
         }
 
-        // 仅 BFCO 快捷首发。动画线程不施法，主线程取到真实开播后再支付一次。
+        // 仅 BFCO 快捷键。主线程确认开播后再扣首发点数或消费追加机会，动画线程不施法。
         // 延迟标记、超时撤销、被其他招替换或读档均不得给下一发补扣。
         void PayStarted()
         {
-            if (!pendingCost) return;
-            if (pendingCost != HookAim::CurrentSerial()) {
-                pendingCost = 0;
+            if (!pendingCost.serial) return;
+            if (pendingCost.serial != HookAim::CurrentSerial()) {
+                pendingCost = {};
                 return;
             }
             HookAim::Shot shot;
-            if (!HookAim::Get(shot) || shot.serial != pendingCost || shot.fallback) return;
+            if (!HookAim::Get(shot) || shot.serial != pendingCost.serial || shot.fallback) return;
             auto* player = Player::GetSingleton();
             auto* caster = player ? player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant) : nullptr;
             if (!caster) return;
-            pendingCost = 0;
-            caster->CastSpellImmediate(forms.first, false, player, 1.f, false, 0.f, player);
-            if (Settings::hookLog) logger::info("[首发结算 #{}] 已开播", shot.serial);
+            auto* spell = pendingCost.spell;
+            pendingCost = {};
+            caster->CastSpellImmediate(spell, false, player, 1.f, false, 0.f, player);
+            if (Settings::hookLog) logger::info("[{}结算 #{}] 已开播", spell == forms.first ? "首发" : "追加", shot.serial);
         }
     }
 
@@ -264,6 +271,7 @@ namespace HookHotkey
     }
 
     void Interrupt() { interrupt = true; }
+    void Branched(std::uint32_t serial) { branched = serial; }
 
     void Tick()
     {
@@ -274,7 +282,7 @@ namespace HookHotkey
             return Cancel("中断");
         if (hold.wait) {
             if (++hold.wait < 3) return;
-            if (forms.direct && !hold.free && PreviousAttack(player)) {
+            if (hold.switching && PreviousAttack(player)) {
                 if (hold.wait >= 7) Cancel("旧攻击未退出");
                 return;
             }
@@ -300,7 +308,8 @@ namespace HookHotkey
         interrupt = false;
         hold = {};
         last = {};
-        pendingCost = 0;
+        branched = 0;
+        pendingCost = {};
         launcher = {};
         grapple = {};
         suppressed = -1;

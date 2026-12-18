@@ -188,6 +188,7 @@ namespace HookControls
                     static_cast<unsigned>(player->AsActorState()->GetAttackState()));
                 if (!ok) attack = {};
             } else if (takeover.exchange(false)) {
+                HookHotkey::Branched(attack.serial);
                 HookPull::End("冲刺派生");
                 HookFacing::YieldToAttack();
                 if (Settings::hookLog) logger::info("[冲刺派生 #{}] 进入攻击，耗时 {} ms", attack.serial,
