@@ -25,15 +25,25 @@ namespace HookAim
         {
             shot = {};
             yielded = false;
+            resolving = false;
         }
 
         bool Current(std::uint32_t id) const { return id && !yielded && shot.serial == id; }
         bool Pending(std::uint32_t id) const { return Current(id) && !shot.fired; }
+
+        // 地面松键与异步施放通知共用入口。先到者取得这一次起手，再入和晚到任务都不重复停招。
+        bool TakeResolution(std::uint32_t id)
+        {
+            if (!Pending(id) || resolving) return false;
+            resolving = true;
+            return true;
+        }
 
         Shot shot;
         bool yielded{};
 
     private:
         std::uint32_t sequence{};
+        bool resolving{};
     };
 }

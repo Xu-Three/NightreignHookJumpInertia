@@ -17,6 +17,16 @@ namespace HookRange
         return (std::min)(1375.f, distance * (1.08f + .17f * u));
     }
 
+    // 地形近钩在约 20 帧开始加速。飞行用时包含高度差，远钩渐变回常规时间。
+    // 使用实际出膛时刻，挂接迟到和下坠补判都不能先于爪头拉走角色。
+    inline float TerrainStart(float nearStart, float normal, float launch, float flight)
+    {
+        const float u = std::clamp((flight - .07f) / .17f, 0.f, 1.f);
+        const float first = (std::min)(nearStart, normal);
+        const float pose = first + (normal - first) * u * u * (3.f - 2.f * u);
+        return (std::max)(pose, launch + flight + .02f);
+    }
+
     inline float Duration(float distance, float minimum, float maximum, float nominal)
     {
         // 平滑起步需要预留加速段，近处仍有时间做出拉动姿势。

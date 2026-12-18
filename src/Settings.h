@@ -123,6 +123,7 @@ namespace Settings
     // 动作根位移清零，插件按钩爪锚点驱动玩家。
     //   bPull=1 时自拉距离 = 钩点水平距离 − fPullStopBefore（不再是固定 1375）；只做水平拉拽。
     inline bool  pullEnabled = true;
+    inline float terrainPullStart = .335f;   // 近地自由钩的加速起点，远钩平滑过渡到 pullStart
     inline float pullStart = 0.45f;          // 剪辑开始后多久开始拉（钩爪出膛 + 命中）
     inline float pullEnd = 1.90f;            // 剪辑开始后多久到达（之后交给动作收招）
     inline float pullSpeedMax = 1800.0f;     // 最大拉拽速度（单位/s）

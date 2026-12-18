@@ -223,15 +223,45 @@ namespace
         const auto first = begin();
         const auto second = begin();
         assert(!cast.Current(first) && cast.Pending(second));
+        assert(!cast.TakeResolution(first));
+        assert(cast.TakeResolution(second) && !cast.TakeResolution(second));
         cast.Reset();
         const auto third = begin();
         assert(!cast.Pending(first) && !cast.Pending(second) && cast.Pending(third));
+        assert(!cast.TakeResolution(second) && cast.TakeResolution(third));
         cast.shot.fired = true;
         assert(!cast.Pending(third) && cast.Current(third));
         cast.yielded = true;
         assert(!cast.Current(third));
+        const auto fourth = begin();
+        cast.yielded = true;
+        assert(!cast.TakeResolution(fourth));
+        const auto fifth = begin();
+        cast.shot.fired = true;
+        assert(!cast.TakeResolution(fifth));
         assert(cast.Pending(begin()));
         std::cout << "cast: repeated shot, load, late task, interruption OK\n";
+    }
+
+    void TerrainPull()
+    {
+        using HookRange::TerrainStart;
+        assert(Near(TerrainStart(.335f, .45f, .08f, .02f), .335f));
+        assert(Near(TerrainStart(.335f, .45f, .08f, .24f), .45f));
+        assert(Near(TerrainStart(.335f, .45f, .21f, .29f), .52f));
+        assert(Near(TerrainStart(.335f, .45f, .15f, .9f), 1.07f));
+        assert(Near(TerrainStart(.45f, .30f, .08f, .03f), .30f));
+        for (float launch : { .07f, .095f, .15f, .225f }) {
+            float previous = 0.f;
+            for (int ms = 0; ms <= 1100; ++ms) {
+                const float flight = .001f * ms;
+                const float t = TerrainStart(.335f, .45f, launch, flight);
+                assert(t >= previous && t >= launch + flight + .01999f);
+                assert(!ms || t - previous < .0011f);
+                previous = t;
+            }
+        }
+        std::cout << "terrain pull: close, far, delayed launcher and late contact OK\n";
     }
 
     void Movement()
@@ -270,12 +300,13 @@ namespace
     {
         using namespace Settings;
         ini = { { "Hook.fRange", "175" }, { "Hook.fSpeed", "nan" }, { "Hook.iDropSteps", "1e30" },
-            { "Hook.iAirProbeSteps", "-1e30" }, { "Hook.fPullEnd", "inf" }, { "Hook.bAimCamera", "TRUE" },
+            { "Hook.iAirProbeSteps", "-1e30" }, { "Hook.fPullEnd", "inf" }, { "Hook.fTerrainPullStart", "1.7" }, { "Hook.bAimCamera", "TRUE" },
             { "Hook.bLog", "FALSE" }, { "Hook.sMarkerFormID", "B08oops" }, { "Hook.fAimRange", "870 ; test" },
             { "Hook.fDropKeep", "25bad" }, { "Hook.sPullEndEvents", "alpha, beta" } };
         const float originalKeep = dropKeep;
         markerID = 0xABC;
         Load();
+        assert(terrainPullStart == pullStart);
         assert(range == 175.f && airDropStart == range && speed == 7000.f && aimRange == 870.f);
         assert(dropSteps == 8 && airProbeSteps == 1 && std::isfinite(pullEnd));
         assert(!hookLog && aimCamera && markerID == 0xABC && dropKeep == originalKeep);
@@ -290,6 +321,7 @@ int main()
     Trajectory();
     Terrain();
     Sequence();
+    TerrainPull();
     Movement();
     Configuration();
 }

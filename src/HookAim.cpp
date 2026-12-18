@@ -33,7 +33,6 @@ namespace HookAim
         Shot               g_published;                  // Tick 算好的轨迹，HookPuppet 取用
         std::atomic<bool>  g_dragCancel{ false };         // OnCast（事件线程）通知取消上一发牵引
 
-
         // 去程回执到达后才允许破防。
         struct BreakState
         {
@@ -55,7 +54,7 @@ namespace HookAim
             Clock::time_point cast;
             {
                 std::lock_guard l(g_lock);
-                if (!g_cast.Pending(serial)) return;
+                if (!g_cast.TakeResolution(serial)) return;
                 cast = g_cast.shot.cast;
             }
             // 这些调用可能同步触发新事件，不能持有施放锁。
@@ -127,9 +126,7 @@ namespace HookAim
             {
                 if (!a_event || !a_event->tag.c_str()) return RE::BSEventNotifyControl::kContinue;
                 auto* player = RE::PlayerCharacter::GetSingleton();
-                if (!player || a_event->holder != player) {
-                    return RE::BSEventNotifyControl::kContinue;
-                }
+                if (!player || a_event->holder != player) return RE::BSEventNotifyControl::kContinue;
                 const std::string_view tag = a_event->tag.c_str();
                 if (tag != Settings::pullStartEvent) {
                     HookControls::Event(tag);
@@ -333,6 +330,15 @@ namespace HookAim
         }
     }
 
+    void ResolveHotkey(std::uint32_t previous)
+    {
+        // B10 返回后才能继续施放锁敌标记。B08 未同步到达或输入不在主线程时仍走原任务。
+        const auto* main = RE::Main::GetSingleton();
+        if (!main || main->threadID != GetCurrentThreadId()) return;
+        const auto serial = CurrentSerial();
+        if (serial && serial != previous) ResolveTarget(serial);
+    }
+
     void SightNext(Shot preview)
     {
         if (Settings::hookLog && preview.freeGround) {
@@ -442,9 +448,7 @@ namespace HookAim
     bool GetTrajectory(std::uint32_t a_serial, Shot& a_out)
     {
         std::lock_guard l(g_lock);
-        if (!g_cast.Current(a_serial) || g_published.serial != a_serial) {
-            return false;
-        }
+        if (!g_cast.Current(a_serial) || g_published.serial != a_serial) return false;
         a_out = g_published;
         return true;
     }
@@ -477,14 +481,10 @@ namespace HookAim
     bool Get(Shot& a_out)
     {
         std::lock_guard l(g_lock);
-        if (!g_cast.shot.serial || g_cast.yielded) {
-            return false;
-        }
+        if (!g_cast.shot.serial || g_cast.yielded) return false;
         if (!g_cast.shot.started) {
             const float since = std::chrono::duration<float>(Clock::now() - g_cast.shot.cast).count();
-            if (since < Settings::startFallback) {
-                return false;
-            }
+            if (since < Settings::startFallback) return false;
             g_cast.shot.started = true;
             g_cast.shot.fallback = true;
             g_cast.shot.start = g_cast.shot.cast + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(Settings::startFallback));

@@ -174,6 +174,7 @@ namespace Settings
             unlockEvents = List(S, "sUnlockEvents", unlockEvents);
             pullEnabled = Bool(S, "bPull", pullEnabled);
             pullStart = (std::max)(Float(S, "fPullStart", pullStart), 0.0f);
+            terrainPullStart = std::clamp(Float(S, "fTerrainPullStart", terrainPullStart), 0.f, pullStart);
             pullEnd = (std::max)(Float(S, "fPullEnd", pullEnd), pullStart + 0.05f);
             pullSpeedMax = (std::max)(Float(S, "fPullSpeedMax", pullSpeedMax), 100.0f);
             pullSpeedNominal = (std::max)(Float(S, "fPullSpeedNominal", pullSpeedNominal), 100.0f);

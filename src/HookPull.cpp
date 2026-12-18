@@ -146,10 +146,11 @@ namespace HookPull
         RE::NiPoint3 target{ anchor.x - ux * stop, anchor.y - uy * stop, pos.z };
         const float tx = target.x - pos.x, ty = target.y - pos.y;
         const float travel = std::sqrt(tx * tx + ty * ty);
-        // 钩爪飞到锚点后再开始拉（近处墙 0.45 s，远处地面约 0.6 s），不早于 fPullStart；
-        // 未命中 / 飞得太久时按 0.90 s 封顶，避免钩爪还在飞、人已经该被拉走
+        // 只有地面自由钩缩短近程停顿。锁敌与空中保持原时间轴。
         const float hitAt = a_shot.launch + a_shot.tEnd + 0.02f;
-        const float startAt = (std::max)(Settings::pullStart, (std::min)(hitAt, 0.90f));
+        const float startAt = a_shot.freeGround ?
+            HookRange::TerrainStart(Settings::terrainPullStart, Settings::pullStart, a_shot.launch, a_shot.tEnd) :
+            (std::max)(Settings::pullStart, (std::min)(hitAt, 0.90f));
         // 用时按行程估算（短距离快拉、长距离不超过动作的前冲段），再由 fPullEnd 封顶
         const float travelTime = a_shot.freeGround ?
             HookRange::Duration(travel, Settings::pullMinTime, Settings::pullMaxTime, Settings::pullSpeedNominal) :
