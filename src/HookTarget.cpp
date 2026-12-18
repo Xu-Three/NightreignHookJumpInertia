@@ -20,10 +20,9 @@ namespace HookTarget
         RE::EffectSetting*      g_cooldown2 = nullptr;
         bool                    g_tokenWarned = false;        // 旧令牌绕过冷却只警告一次（主循环访问）
 
-        RE::NiPoint3 Origin(RE::PlayerCharacter* player, std::uint32_t serial, const RE::NiPoint3* sight)
+        RE::NiPoint3 Origin(RE::PlayerCharacter* player, std::uint32_t serial)
         {
-            // 预瞄只读本次举臂道具的参照点。发射时才在整棵角色模型上查出膛口。
-            if (!serial && sight) return *sight;
+            // 预瞄不挂模型，也不借用上一发的爪口。只在本发出膛时查真实发射器。
             RE::NiPoint3 origin;
             if (serial && HookPuppet::ReadLaunchPoint(player, serial, origin)) return origin;
             const auto p = player->GetPosition();
@@ -128,9 +127,9 @@ namespace HookTarget
         return st;
     }
 
-    bool Plan(RE::PlayerCharacter* player, const State& ts, HookAim::Shot& traj, const RE::NiPoint3* sight)
+    bool Plan(RE::PlayerCharacter* player, const State& ts, HookAim::Shot& traj)
     {
-        const auto origin = Origin(player, traj.serial, sight);
+        const auto origin = Origin(player, traj.serial);
         const bool locked = ts.target && (ts.pull || Settings::heavySnap || ts.airborne);
         RE::NiPoint3 anchor{};
         if (locked) {

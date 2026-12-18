@@ -3,8 +3,9 @@
 
 namespace HookSight
 {
-    void Start(RE::PlayerCharacter* player);
+    void Prepare();
+    void Start();
     void Draw(RE::PlayerCharacter* player);
-    HookAim::Shot End(RE::PlayerCharacter* player);
+    HookAim::Shot End();
     void Reset();
 }

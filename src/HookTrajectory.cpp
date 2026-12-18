@@ -22,6 +22,34 @@ namespace HookTrajectory
             return Normalize(h * horiz + RE::NiPoint3(0.0f, 0.0f, maxZ));
         }
 
+        // 以胸口为中心，沿第三人称镜头射线找圆柱、上下平面和球面的最近出口。
+        // 起算点是胸口在瞄线上的投影，不能把相机的偏移再送给角色当额外射程。
+        float TerrainRay(const RE::NiPoint3& offset, const RE::NiPoint3& dir)
+        {
+            const float r = Settings::terrainHorizontal, h = Settings::terrainVertical, d = Settings::terrainDistance;
+            const float xy2 = offset.x * offset.x + offset.y * offset.y;
+            if (xy2 > r * r || std::abs(offset.z) > h || offset.Dot(offset) > d * d) return 0.f;
+            const auto exit = [](float a, float b, float c) {
+                return (std::sqrt((std::max)(0.f, b * b + a * c)) - b) / a;
+            };
+            float maxT = exit(1.f, offset.Dot(dir), d * d - offset.Dot(offset));
+            const float flat = dir.x * dir.x + dir.y * dir.y;
+            if (flat > 1.e-8f) maxT = (std::min)(maxT,
+                exit(flat, offset.x * dir.x + offset.y * dir.y, r * r - xy2));
+            if (std::abs(dir.z) > 1.e-5f)
+                maxT = (std::min)(maxT, ((dir.z > 0.f ? h : -h) - offset.z) / dir.z);
+            return (std::max)(0.f, maxT);
+        }
+
+        bool InReach(const RE::NiPoint3& point, const RE::NiPoint3& chest)
+        {
+            const auto v = point - chest;
+            // 容差只用于大世界坐标的浮点舍入，不包括射线末端 3 单位的表面复查。
+            const float r = Settings::terrainHorizontal + .125f, d = Settings::terrainDistance + .125f;
+            return v.x * v.x + v.y * v.y <= r * r && std::abs(v.z) <= Settings::terrainVertical + .125f &&
+                v.Dot(v) <= d * d;
+        }
+
         struct DropResult
         {
             bool         hit = false;
@@ -32,15 +60,16 @@ namespace HookTrajectory
 
         // 地面与空中共用同一段下落积分，直接写入本发路径。
         DropResult ForceDrop(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_dir,
-            float a_startDist, float a_maxFall, HookAim::Shot& shot)
+            float a_startDist, float a_maxFall, HookAim::Shot& shot, bool airborne)
         {
             const auto& a_origin = shot.origin;
             const float a_tStraight = a_startDist / Settings::speed;
             DropResult r;
             const float dt = (std::max)(Settings::dropStepTime, 0.02f);
             const int   steps = std::clamp(Settings::dropSteps, 1, 8);
-            const auto  vh0 = RE::NiPoint3(a_dir.x, a_dir.y, 0.0f) * (Settings::speed * Settings::dropKeep);
-            const float vz0 = a_dir.z * Settings::speed * Settings::dropKeep;
+            // 地面直射已到水平边界。余段只向下找支撑，避免靠下落越过射程，空中仍用原抛线。
+            const auto  vh0 = RE::NiPoint3(a_dir.x, a_dir.y, 0.0f) * (airborne ? Settings::speed * Settings::dropKeep : 0.f);
+            const float vz0 = (airborne ? a_dir.z : (std::min)(a_dir.z, 0.f)) * Settings::speed * Settings::dropKeep;
             RE::NiPoint3 p = a_origin + a_dir * a_startDist;
             shot.path.reserve(2 + steps);
             shot.path.push_back({ 0.f, a_origin });
@@ -127,11 +156,12 @@ namespace HookTrajectory
         }
 
         // 以松手前最后一帧为准。只保留世界坐标，出膛时从真实爪口逐段重测遮挡和支撑。
-        // 红叉不补拉。蓝圈对应的物体移开也会落空，不用过期的坐标制造钩点。
+        // 红标不补拉。蓝标对应的物体移开也会落空，不用过期的坐标制造钩点。
         void Released(RE::PlayerCharacter* player, HookAim::Shot& shot)
         {
             auto& path = shot.path;
             const bool blue = shot.hit;
+            const auto chest = player->GetPosition() + RE::NiPoint3(0.f, 0.f, Settings::mouthUp);
             shot.hit = false;
             const auto was = path[1].p - path[0].p;
             const auto now = path[1].p - shot.origin;
@@ -148,7 +178,7 @@ namespace HookTrajectory
                 if (!hit.hit) continue;
                 next.p = hit.point;
                 next.t = prev.t + (next.t - prev.t) * hit.fraction;
-                shot.hit = blue && !passed;
+                shot.hit = blue && !passed && InReach(next.p, chest);
                 layer = hit.layer;
                 path.resize(i + 1);
                 break;
@@ -176,6 +206,7 @@ namespace HookTrajectory
         }
 
         const auto pos = a_player->GetPosition();
+        const auto chest = pos + RE::NiPoint3(0.f, 0.f, Settings::mouthUp);
         const float yaw = a_player->GetAngleZ();
         RE::NiPoint3 aim;
         bool cameraAim = false, surface = false;
@@ -186,12 +217,11 @@ namespace HookTrajectory
                     a_io.cursorY = HookAim::SightHeight(fwd.z);
                     SightRay(camPos, fwd);
                 }
-                const auto chest = pos + RE::NiPoint3(0.0f, 0.0f, Settings::mouthUp);
                 const auto from = camPos + fwd * (std::max)(0.0f, (chest - camPos).Dot(fwd));
-                const auto to = from + fwd * (airborne ? Settings::aimRange : (std::min)(Settings::aimRange, Settings::range));
-                const auto h = Raycast(a_player, from, to);
-                // 没命中（看天空 / 悬崖外）只用 fRange 1100，避免把玩家拉向 3000 外的空中
-                aim = h.hit ? h.point : from + fwd * Settings::range;
+                const float length = airborne ? Settings::aimRange : TerrainRay(from - chest, fwd);
+                const auto to = from + fwd * length;
+                const auto h = length > 0.f ? Raycast(a_player, from, to) : Hit{};
+                aim = h.hit ? h.point : airborne ? from + fwd * Settings::range : to;
                 cameraAim = true;
                 surface = h.hit;
             }
@@ -209,7 +239,7 @@ namespace HookTrajectory
         if (!airborne) {
             // 以真实发射器为起点复核遮挡，穿过准心表面少许，避免恰落在终点的射线漏报。
             // 朝天的直射保留仰角，能勾住上方实体，但不把急坠时掠过的远处地面当钩点。
-            // 射程从镜头准心投影计算，出膛口与准心有视差。未命中时保留准心终点。
+            // 未命中时也复查准心终点，避免近处墙角被镜头射线跳过。
             if (surface) aim = aim + raw * 3.f;
         }
         const auto hookHit = Raycast(a_player, a_origin, aim);
@@ -242,9 +272,9 @@ namespace HookTrajectory
                 direction.z = 0.f;
                 direction = Normalize(direction);
             }
-            const float start = airborne ? (std::min)(Settings::airDropStart, Settings::range) : Settings::range;
+            const float start = airborne ? (std::min)(Settings::airDropStart, Settings::range) : (aim - a_origin).Length();
             const float limit = airborne ? FallLimit(a_player, a_origin, a_io.serial, rays) : Settings::dropMaxFall;
-            const auto drop = ForceDrop(a_player, direction, start, limit, a_io);
+            const auto drop = ForceDrop(a_player, direction, start, limit, a_io, airborne);
             rays += drop.rays;
             layer = drop.layer;
             a_io.anchor = drop.point;
@@ -266,6 +296,7 @@ namespace HookTrajectory
             a_io.path.push_back({ a_io.tEnd, a_io.anchor });
         }
         if (airborne) ClampAir(a_io);
+        else if (a_io.hit && !InReach(a_io.anchor, chest)) a_io.hit = false;
         if (Settings::airDiag && airborne && Settings::hookLog) {
             logger::info("[钩爪 #{}] 空中轨迹：3D 判定{}，锚点 Z 取水平基准 {:.0f}（钩爪 / 钩索按 3D 轨迹）",
                 a_io.serial, a_io.hit ? "命中" : "未命中（不位移，保留跳跃惯性）", a_origin.z);

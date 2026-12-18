@@ -130,6 +130,10 @@ namespace Settings
             aimUp = Float(S, "fAimUp", aimUp);
             aimCamera = Bool(S, "bAimCamera", aimCamera);
             aimRange = (std::max)(Float(S, "fAimRange", aimRange), 200.0f);
+            terrainHorizontal = std::clamp(Float(S, "fTerrainHorizontal", terrainHorizontal), 200.f, 3000.f);
+            terrainVertical = std::clamp(Float(S, "fTerrainVertical", terrainVertical), 200.f, 3000.f);
+            terrainDistance = std::clamp(Float(S, "fTerrainDistance", terrainDistance), 200.f, 3000.f);
+            groundLaunch = std::clamp(Float(S, "fGroundLaunch", groundLaunch), .07f, .20f);
             aimTurn = Bool(S, "bAimTurn", aimTurn);
             speed = (std::max)(Float(S, "fSpeed", speed), 500.0f);
             range = (std::max)(Float(S, "fRange", range), 1.f);

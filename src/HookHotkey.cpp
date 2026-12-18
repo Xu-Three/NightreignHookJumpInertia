@@ -23,7 +23,7 @@ namespace HookHotkey
             int code = -1;
             int slot = -1;
             Clock::time_point start{};
-            bool raised{};
+            bool aiming{};
             bool free{};
             std::uint32_t prior{};
         } hold;
@@ -75,27 +75,27 @@ namespace HookHotkey
             return forms.first;
         }
 
-        void Cancel(Player* player, const char* why)
+        void Cancel(const char* why)
         {
             if (hold.code < 0) return;
             waitFrames = 0;
-            const bool raised = hold.raised;
+            const bool aiming = hold.aiming;
             hold = {};
-            if (raised) HookSight::End(player);
+            if (aiming) HookSight::Reset();
             if (Settings::hookLog) logger::info("[预瞄] 取消，{}", why);
         }
 
         void Fire(Player* player)
         {
             if (!Ready(player) || interrupt || !Valid(hold.slot, player) || hold.prior != HookAim::CurrentSerial())
-                return Cancel(player, "状态改变");
+                return Cancel("状态改变");
             const auto now = Clock::now();
             auto* pay = Payment(player);
             // 预瞄从免费机会开始时，过期不自动改成付费首发。
             if (!pay || (hold.free && pay != forms.second) || now - last < 500ms)
-                return Cancel(player, "追加过期或连按");
+                return Cancel("追加过期或连按");
             auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant);
-            if (!caster) return Cancel(player, "施法器不可用");
+            if (!caster) return Cancel("施法器不可用");
             // 追加与第一发同为冲刺重击。先退出旧状态，否则 PlayIdle 会被同一状态吞掉。
             if (pay == forms.second && !waitFrames && hold.prior && now - last < 3200ms) {
                 waitFrames = 1;
@@ -105,10 +105,10 @@ namespace HookHotkey
             waitFrames = 0;
             const auto h = hold;
             hold = {};
-            auto sight = h.raised ? HookSight::End(player) : HookAim::Shot{};
+            auto sight = h.aiming ? HookSight::End() : HookAim::Shot{};
             if (Settings::hookLog) logger::info("[预瞄] 松开槽 {}，按住 {} ms，{}，{}",
                 h.slot + 1, std::chrono::duration_cast<std::chrono::milliseconds>(now - h.start).count(),
-                h.raised ? "瞄准" : "快发", pay == forms.second ? "追加" : pay == forms.first ? "首发" : "拒绝");
+                h.aiming ? "瞄准" : "快发", pay == forms.second ? "追加" : pay == forms.first ? "首发" : "拒绝");
             auto cast = [&](RE::SpellItem* spell) {
                 caster->CastSpellImmediate(spell, false, player, 1.f, false, 0.f, player);
             };
@@ -149,7 +149,7 @@ namespace HookHotkey
         if (code == suppressed) suppressed = -1;
         if (hold.code >= 0 && (cancel || action == "Ready Weapon" || action == "Jump" ||
                 action == "Left Attack/Block" || action == "Right Attack/Block" || action.starts_with("Hotkey")))
-            Cancel(player, "换动作");
+            Cancel("换动作");
         if (hold.code >= 0 || HookPull::IsInAir() || !player) return false;
         const int slot = Slot(key, action);
         if (slot < 0) return false;
@@ -174,6 +174,7 @@ namespace HookHotkey
         interrupt = false;
         hold = { code, slot, Clock::now(), false, pay == forms.second, HookAim::CurrentSerial() };
         suppressed = code;
+        HookSight::Prepare();
         if (Settings::hookLog) logger::info("[预瞄] 按下槽 {} 键 {}", slot + 1, code);
         return true;
     }
@@ -185,16 +186,16 @@ namespace HookHotkey
         if (hold.code < 0) return;
         auto* player = Player::GetSingleton();
         if (interrupt || !Ready(player) || hold.prior != HookAim::CurrentSerial() || HookPull::IsInAir())
-            return Cancel(player, "中断");
+            return Cancel("中断");
         if (waitFrames) {
             if (++waitFrames >= 3) Fire(player);
             return;
         }
         const auto elapsed = Clock::now() - hold.start;
         if (elapsed < 155ms) return;
-        if (!hold.raised) {
-            hold.raised = true;
-            HookSight::Start(player);
+        if (!hold.aiming) {
+            hold.aiming = true;
+            HookSight::Start();
         }
         HookSight::Draw(player);
     }

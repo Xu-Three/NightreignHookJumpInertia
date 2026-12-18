@@ -20,7 +20,7 @@ namespace
     RE::PlayerCharacter player;
     int cameras{}, rays{}, terrain{}, hitAt{};
     bool probing{};
-    Vec direction{ 0.f, 1.f, 0.f };
+    Vec cameraPos{}, direction{ 0.f, 1.f, 0.f };
 
     bool Near(float a, float b) { return std::abs(a - b) < .0001f; }
 }
@@ -30,7 +30,7 @@ namespace HookTrajectory
     bool Camera(RE::PlayerCharacter*, Vec& pos, Vec& forward)
     {
         ++cameras;
-        pos = {};
+        pos = cameraPos;
         forward = direction;
         return true;
     }
@@ -137,7 +137,7 @@ namespace
         // 场景瞄准仍须从真实发射器检查遮挡。下落命中用阶梯内部的实际时间。
         hitAt = 2;
         HookTrajectory::Trace(&player, origin, shot, false, nullptr);
-        assert(cameras == 1 && rays == 2 && shot.hit && shot.path.size() == 2 && Near(shot.anchor.y, 550.f));
+        assert(cameras == 1 && rays == 2 && shot.hit && shot.path.size() == 2 && Near(shot.anchor.y, 900.f));
         shot.sight = true;
         rays = 0;
         HookTrajectory::Trace(&player, origin, shot, false, nullptr);
@@ -169,7 +169,7 @@ namespace
         rays = 0;
         hitAt = 3;
         HookTrajectory::Trace(&player, origin, shot, false, nullptr);
-        assert(shot.hit && rays == 3 && shot.path.size() == 3 && Near(shot.tEnd, 1100.f / 7000.f + .03f));
+        assert(shot.hit && rays == 3 && shot.path.size() == 3 && Near(shot.tEnd, std::sqrt(1800.f * 1800.f + 100.f * 100.f) / 7000.f + .03f));
         const auto drop = shot;
         shot.freeGround = shot.sight = true;
         hitAt = 2;
@@ -184,6 +184,35 @@ namespace
         HookTrajectory::Trace(&player, origin, shot, true, nullptr);
         assert(!shot.hit && rays == 1 && shot.path.size() == 2 && shot.anchor.z == origin.z);
         std::cout << "trajectory: " << snapped << " snapped paths, 0 camera queries, 0 scene rays; obstruction/drop/miss OK\n";
+    }
+
+    void Terrain()
+    {
+        using HookTrajectory::Trace;
+        Settings::aimCamera = true;
+        Settings::forceDrop = false;
+        hitAt = 0;
+        const Vec chest{0, 0, Settings::mouthUp};
+        cameraPos = chest;
+        HookAim::Shot shot;
+        for (int i = -90; i <= 90; ++i) {
+            const float angle = i * .01745329252f;
+            direction = {0.f, std::cos(angle), std::sin(angle)};
+            Trace(&player, chest, shot, false, nullptr);
+            const Vec v = shot.anchor - chest;
+            assert(!shot.hit && v.y <= 1800.01f && std::abs(v.z) <= 1600.01f && v.Length() <= 2200.01f);
+            assert(std::abs(v.y - 1800) < .01f || std::abs(std::abs(v.z) - 1600) < .01f ||
+                std::abs(v.Length() - 2200) < .01f);
+        }
+        cameraPos.x = 60.f;
+        direction = {0, 1, 0};
+        Trace(&player, chest, shot, false, nullptr);
+        assert(std::abs((shot.anchor - chest).Length() - 1800.f) < .01f);
+        Trace(&player, chest, shot, true, nullptr);
+        assert(shot.anchor.y == 1100.f);
+        assert(HookRange::Distance(1800.f, Settings::range) == 1375.f);
+        cameraPos = {};
+        std::cout << "terrain: 181 pitches, camera offset, air and travel limits OK\n";
     }
 
     void Sequence()
@@ -259,6 +288,7 @@ int main()
 {
     Probe();
     Trajectory();
+    Terrain();
     Sequence();
     Movement();
     Configuration();

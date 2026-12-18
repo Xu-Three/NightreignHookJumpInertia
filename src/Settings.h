@@ -54,9 +54,12 @@ namespace Settings
     //   命中点 = 锚点；没命中取最远点。出膛帧用 TDM SetPlayerYaw 转向锚点，插件按锚点拉。
     inline bool  aimCamera = true;
     inline float aimRange = 3000.0f;
+    // 地面自由瞄准独立于锁敌、空中和人物行程。以角色胸口为中心，取三种上限的交集。
+    inline float terrainHorizontal = 1800.f, terrainVertical = 1600.f, terrainDistance = 2200.f;
+    inline float groundLaunch = .080f;
     inline bool  aimTurn = true;
     inline float speed = 7000.0f;              // 钩爪飞行速度（单位/s；2.7.0 设计约 7974）
-    inline float range = 1100.0f;              // 不受重力的直线距离
+    inline float range = 1100.0f;              // 空中直线及地面行程、收钩节奏的距离基准
     inline float dropGravity = 35000.0f;       // 超过直线距离后的“急速下落”重力（单位/s²）
     inline float dropKeep = 0.3f;              // 下落段水平速度衰减到的比例
     inline float dropDecay = 0.08f;            // 衰减用时（秒）

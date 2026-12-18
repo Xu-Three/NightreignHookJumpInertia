@@ -62,7 +62,12 @@ namespace HookAim
             HookControls::ClearWindow();
             HookContact::PrepareNext(serial);
             auto target = HookTarget::Resolve(serial, cast);
-            if (!IsPending(serial)) return;
+            {
+                std::lock_guard l(g_lock);
+                if (!g_cast.Pending(serial)) return;
+                // 只在本发地面分支已确定时提前。空中沿用原有出膛及音效时点。
+                if (!target.airborne && target.serial == serial) g_cast.shot.launch = Settings::groundLaunch;
+            }
             g_target = std::move(target);
             HookFacing::Acquire(serial);
         }
@@ -330,7 +335,7 @@ namespace HookAim
 
     void SightNext(Shot preview)
     {
-        if (Settings::castTiming && preview.freeGround) {
+        if (Settings::hookLog && preview.freeGround) {
             logger::info("[预瞄] 松手{} 世界 {:.0f},{:.0f},{:.0f}", preview.hit ? "蓝" : "红",
                          preview.anchor.x, preview.anchor.y, preview.anchor.z);
         }
