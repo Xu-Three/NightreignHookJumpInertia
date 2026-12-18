@@ -38,6 +38,8 @@ target("NightreignWylderSkills")
         author = "Hyperionxu",
         description = "Nightreign Wylder Skills — Claw Shot and Onslaught Stake"
     })
+    -- Windows 资源编译器独立读取生成的 UTF-8 版本资源。
+    add_mrcflags("-c65001", {force = true})
     set_pcxxheader("src/pch.h")
     add_files("src/**.cpp")
     add_headerfiles("src/**.h")

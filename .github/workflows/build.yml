@@ -79,6 +79,20 @@ jobs:
           type build.log
           if not exist "%OUTPUT%/NightreignWylderSkills.dll" exit /b 1
 
+      - name: 回读主插件的 Windows 文件属性
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath version.txt -Raw -Encoding UTF8).Trim() + '.0'
+          $config = Get-Content -LiteralPath xmake.lua -Raw -Encoding UTF8
+          $description = [regex]::Match($config, '(?m)^\s*description\s*=\s*"([^"]+)"').Groups[1].Value
+          $file = (Get-Item -LiteralPath "$env:OUTPUT/NightreignWylderSkills.dll").VersionInfo
+          if (!$description -or $file.FileDescription -cne $description -or
+              $file.ProductName -cne 'NightreignWylderSkills' -or $file.InternalName -cne 'NightreignWylderSkills' -or
+              $file.FileVersion -cne $version -or $file.ProductVersion -cne $version) {
+            throw "生成的 DLL 文件描述、插件名或版本与工程声明不符。实际描述为 $($file.FileDescription)"
+          }
+          Write-Output "$version $description"
+
       - name: 准备下次使用的依赖库
         if: steps.library.outputs.cache-hit != 'true'
         shell: bash
