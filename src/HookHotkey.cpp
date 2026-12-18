@@ -21,7 +21,7 @@ namespace HookHotkey
             RE::EffectSetting* marker{};
         } forms;
 
-        // 只在本线程施放 BA4 的栈内接收一次 B08。旧入口和后续施放都不能继承这次请求。
+        // 只在本线程快捷施法期间接收一次 B08。装备入口和后续施放都不能继承这次请求。
         struct Delivery
         {
             bool open{};
@@ -111,7 +111,7 @@ namespace HookHotkey
             if (Settings::hookLog) logger::info("[预瞄] 取消，{}", why);
         }
 
-        void Fire(Player* player)
+        void Fire(Player* player, bool resumed = false)
         {
             if (!Ready(player) || interrupt || !Valid(hold.slot, player) || hold.prior != HookAim::CurrentSerial())
                 return Cancel("状态改变");
@@ -142,12 +142,14 @@ namespace HookHotkey
                 last = now;
                 cast(forms.art);
                 HookAim::SightNext(std::move(sight));
-                if (forms.direct && !HookPull::IsInAir()) {
+                // 追加仍需 B01 等动作图退出重击。此时直接 PlayIdle 即便返回成功也可能不播。
+                const bool direct = forms.direct && pay == forms.first && !HookPull::IsInAir();
+                if (direct || (forms.direct && resumed)) {
                     delivery = { true, 0 };
-                    cast(forms.direct);
+                    cast(direct ? forms.direct : forms.fire);
                     const auto serial = delivery.serial;
                     delivery = {};
-                    if (serial) HookAim::ResolveHotkey(serial);
+                    if (serial) HookAim::ResolveHotkey(serial, direct);
                     else logger::warn("[预瞄] 未同步收到地面标记，本次不重复施法");
                 } else {
                     cast(forms.fire);
@@ -223,7 +225,7 @@ namespace HookHotkey
         if (interrupt || !Ready(player) || hold.prior != HookAim::CurrentSerial() || HookPull::IsInAir())
             return Cancel("中断");
         if (waitFrames) {
-            if (++waitFrames >= 3) Fire(player);
+            if (++waitFrames >= 3) Fire(player, true);
             return;
         }
         const auto elapsed = Clock::now() - hold.start;
@@ -291,7 +293,7 @@ namespace HookHotkey
             logger::warn("[预瞄] 记录不全，保留原始快捷键");
             return;
         }
-        if (!bfco) return;
+        if (!bfco || !GetModuleHandleA("BFCO.dll")) return;
         forms.idle = data->LookupForm<RE::TESIdleForm>(0xD7D, "EldenSkyrim_RimSkills.esp");
         forms.marker = data->LookupForm<RE::EffectSetting>(Settings::markerID, Settings::plugin);
         auto* fast = spell(0xBA4);

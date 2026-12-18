@@ -66,6 +66,7 @@ namespace HookAim
             {
                 std::lock_guard l(g_lock);
                 if (!g_cast.Pending(serial)) return;
+                g_cast.requireClip = direct && !target.airborne;
                 // 只在本发地面分支已确定时提前。空中沿用原有出膛及音效时点。
                 if (!target.airborne && target.serial == serial) g_cast.shot.launch = Settings::groundLaunch;
             }
@@ -98,15 +99,11 @@ namespace HookAim
                 if (!a_event || !g_marker || a_event->magicEffect != g_marker->GetFormID())
                     return RE::BSEventNotifyControl::kContinue;
                 auto* player = RE::PlayerCharacter::GetSingleton();
-                if (!player || a_event->target.get() != player) {
-                    return RE::BSEventNotifyControl::kContinue;
-                }
+                if (!player || a_event->target.get() != player) return RE::BSEventNotifyControl::kContinue;
                 // 编号与施放时间在同一次加锁内取得。后来的施放不能替换排队任务的身份。
                 const auto serial = OnCast(Clock::now());
                 if (HookHotkey::BindStart(serial)) return RE::BSEventNotifyControl::kContinue;
-                if (auto* tasks = SKSE::GetTaskInterface()) {
-                    tasks->AddTask([serial]() { ResolveTarget(serial); });
-                }
+                if (auto* tasks = SKSE::GetTaskInterface()) tasks->AddTask([serial]() { ResolveTarget(serial); });
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -114,11 +111,7 @@ namespace HookAim
         class GraphSink : public RE::BSTEventSink<RE::BSAnimationGraphEvent>
         {
         public:
-            static GraphSink* Get()
-            {
-                static GraphSink s;
-                return &s;
-            }
+            static GraphSink* Get() { static GraphSink s; return &s; }
 
             RE::BSEventNotifyControl ProcessEvent(const RE::BSAnimationGraphEvent* a_event,
                 RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override
@@ -330,10 +323,16 @@ namespace HookAim
         }
     }
 
-    void ResolveHotkey(std::uint32_t serial)
+    void ResolveHotkey(std::uint32_t serial, bool direct)
     {
+        if (!direct) return ResolveTarget(serial);  // 等旧攻击退出的追加已在主线程，只处理标记
         // 施法返回后才可施放锁敌标记。帧更新与主线程任务谁先到谁接手，按编号去重。
-        g_fast = serial;
+        {
+            std::lock_guard lock(g_lock);
+            if (!g_cast.Pending(serial)) return;
+            g_cast.requireClip = true;
+            g_fast = serial;
+        }
         if (auto* tasks = SKSE::GetTaskInterface())
             tasks->AddTask([serial]() { ResolveTarget(serial, true); });
     }
@@ -485,13 +484,15 @@ namespace HookAim
         if (!g_cast.shot.started) {
             const float since = std::chrono::duration<float>(Clock::now() - g_cast.shot.cast).count();
             if (since < Settings::startFallback) return false;
-            g_cast.shot.started = true;
-            g_cast.shot.fallback = true;
-            g_cast.shot.start = g_cast.shot.cast + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(Settings::startFallback));
-            if (Settings::hookLog) {
-                logger::warn("[钩爪 #{}] 没收到剪辑开始事件，按施放后 {:.2f} s 对齐（[施放诊断] 此刻物理离地 {}，本发无钩爪动作开播）",
-                    g_cast.shot.serial, Settings::startFallback, HookPull::IsInAir() ? "是" : "否");
+            if (g_cast.ExpireUnplayed()) {
+                g_dragCancel = true;
+                logger::warn("[钩爪 #{}] 原生起手未开播，撤销本发", g_cast.shot.serial);
+                return false;
             }
+            g_cast.shot.started = g_cast.shot.fallback = true;
+            g_cast.shot.start = g_cast.shot.cast + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(Settings::startFallback));
+            if (Settings::hookLog) logger::warn("[钩爪 #{}] 没收到剪辑开始事件，按施放后 {:.2f} s 对齐（[施放诊断] 此刻物理离地 {}，本发无钩爪动作开播）",
+                g_cast.shot.serial, Settings::startFallback, HookPull::IsInAir() ? "是" : "否");
         }
         a_out = g_cast.shot;
         return true;

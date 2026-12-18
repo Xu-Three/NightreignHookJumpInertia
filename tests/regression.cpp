@@ -239,8 +239,15 @@ namespace
         const auto fifth = begin();
         cast.shot.fired = true;
         assert(!cast.TakeResolution(fifth));
-        assert(cast.Pending(begin()));
-        std::cout << "cast: repeated shot, load, late task, interruption OK\n";
+        assert(cast.Pending(begin()) && !cast.ExpireUnplayed());
+        cast.requireClip = true;
+        assert(cast.ExpireUnplayed() && !cast.Current(cast.shot.serial) && !cast.ExpireUnplayed());
+        const auto followup = begin();
+        assert(!cast.requireClip && !cast.ExpireUnplayed() && cast.Pending(followup));
+        cast.requireClip = true;
+        cast.shot.started = true;
+        assert(!cast.ExpireUnplayed() && cast.Pending(followup));
+        std::cout << "cast: repeated shot, load, late task, interruption, missing clip OK\n";
     }
 
     void TerrainPull()

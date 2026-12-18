@@ -113,6 +113,7 @@ namespace HookFacing
         if (!g_held) {
             return;
         }
+        if (!HookAim::CurrentSerial()) return Release("施放已撤销");
         const float held = std::chrono::duration<float>(Clock::now() - g_since).count();
         if (held > Settings::lockMax) {
             Release("超时");

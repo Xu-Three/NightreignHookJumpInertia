@@ -25,7 +25,7 @@ namespace HookAim
         {
             shot = {};
             yielded = false;
-            resolving = false;
+            resolving = requireClip = false;
         }
 
         bool Current(std::uint32_t id) const { return id && !yielded && shot.serial == id; }
@@ -39,6 +39,15 @@ namespace HookAim
             return true;
         }
 
+        // 原生请求返回成功并不表示剪辑已开播。到期仍无事件，禁止凭估算时间发布爪头。
+        bool ExpireUnplayed()
+        {
+            if (!requireClip || !Pending(shot.serial) || shot.started) return false;
+            yielded = true;
+            return true;
+        }
+
+        bool requireClip{};
         Shot shot;
         bool yielded{};
 

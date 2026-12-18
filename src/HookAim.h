@@ -38,12 +38,12 @@ namespace HookAim
         return .36f - .18f * u * u * (3.f - 2.f * u);
     }
     void SightNext(Shot preview);
-    void ResolveHotkey(std::uint32_t serial);  // BA4 施法返回后向主线程交接本发编号
+    void ResolveHotkey(std::uint32_t serial, bool direct);  // 施法返回后交接编号。追加由主循环发起
     void YieldToPile();      // 桩柱成功起手后结束本发
     void OnDataLoaded();     // 查找标记，注册效果施加事件
     void Reset();            // 切换存档前撤销本发，不重用旧序号
     void OnGameLoaded();     // 给玩家挂动画事件监听（剪辑开始事件）
-    bool Get(Shot& a_out);   // 最近一次施放（已对齐开始时间；没收到事件时按 fStartFallback）；没有返回 false
+    bool Get(Shot& a_out);   // 已对齐起手的施放。原生起手必须收到开播事件，脚本入口保留 fStartFallback
     bool IsPending(std::uint32_t serial); // 延迟任务只能操作尚未出膛的当前一发
     // 4.6.0：主循环每帧（HookPuppet 的帧钩子）驱动平滑牵引与出膛回调，独立于 ARTO 木偶实例
     void Tick();
