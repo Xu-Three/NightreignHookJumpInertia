@@ -199,8 +199,9 @@ namespace HookControls
 
     void Install(RE::TESDataHandler* data)
     {
-        HookHotkey::Load(data);
-        bfco = data->LookupModByName("SCSI-ACTbfco-Main.esp") != nullptr;
+        const auto* framework = data->LookupModByName("SCSI-ACTbfco-Main.esp");
+        bfco = framework && framework->GetCompileIndex() != 0xFF;
+        HookHotkey::Load(data, bfco);
         marker = data->LookupForm<RE::EffectSetting>(0xB20, Settings::plugin);
         logger::info("[钩爪] BFCO {}，派生标记 {}", bfco, !!marker);
     }

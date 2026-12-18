@@ -3,6 +3,7 @@
 #include "HookCast.h"
 #include "HookRange.h"
 #include "HookControls.h"
+#include "HookHotkey.h"
 #include "HookTarget.h"
 #include "HookContact.h"
 #include "HookDrag.h"
@@ -20,7 +21,7 @@ namespace HookAim
         RE::EffectSetting* g_marker = nullptr;
         std::mutex         g_lock;
         Cast               g_cast;
-        thread_local bool  onFrameThread{};
+        std::atomic<std::uint32_t> g_fast{};
         Clock::time_point  g_sightUntil{};
         Shot               g_sight;  // 只有坐标与时刻，不跨帧持有场景节点
         HookTarget::State  g_target;  // 主线程写入和消费，按序号交接
@@ -50,7 +51,7 @@ namespace HookAim
         };
         AutoJump g_autoJump;  // 只由主循环读写，重播、读档、中断均不得触发迟到的派生。
 
-        void ResolveTarget(std::uint32_t serial)
+        void ResolveTarget(std::uint32_t serial, bool direct = false)
         {
             Clock::time_point cast;
             {
@@ -70,6 +71,7 @@ namespace HookAim
             }
             g_target = std::move(target);
             HookFacing::Acquire(serial);
+            if (direct && !g_target.airborne) HookHotkey::Start(serial);
         }
 
         std::uint32_t OnCast(Clock::time_point eventTime)
@@ -88,11 +90,7 @@ namespace HookAim
         class ApplySink : public RE::BSTEventSink<RE::TESMagicEffectApplyEvent>
         {
         public:
-            static ApplySink* Get()
-            {
-                static ApplySink s;
-                return &s;
-            }
+            static ApplySink* Get() { static ApplySink s; return &s; }
 
             RE::BSEventNotifyControl ProcessEvent(const RE::TESMagicEffectApplyEvent* a_event,
                 RE::BSTEventSource<RE::TESMagicEffectApplyEvent>*) override
@@ -105,6 +103,7 @@ namespace HookAim
                 }
                 // 编号与施放时间在同一次加锁内取得。后来的施放不能替换排队任务的身份。
                 const auto serial = OnCast(Clock::now());
+                if (HookHotkey::BindStart(serial)) return RE::BSEventNotifyControl::kContinue;
                 if (auto* tasks = SKSE::GetTaskInterface()) {
                     tasks->AddTask([serial]() { ResolveTarget(serial); });
                 }
@@ -206,6 +205,7 @@ namespace HookAim
         {
             std::lock_guard l(g_lock);
             g_cast.Reset();
+            g_fast = 0;
             g_sight = {};
             g_sightUntil = {};
             g_published = {};
@@ -330,13 +330,12 @@ namespace HookAim
         }
     }
 
-    void ResolveHotkey(std::uint32_t previous)
+    void ResolveHotkey(std::uint32_t serial)
     {
-        // B10 返回后才能继续施放锁敌标记。B08 未同步到达或输入不在主线程时仍走原任务。
-        const auto serial = CurrentSerial();
-        const bool same = onFrameThread;
-        if (Settings::hookLog) logger::info("[预瞄] 松开回读 {}→{}，主循环线程 {}", previous, serial, same);
-        if (same && serial && serial != previous) ResolveTarget(serial);
+        // 施法返回后才可施放锁敌标记。帧更新与主线程任务谁先到谁接手，按编号去重。
+        g_fast = serial;
+        if (auto* tasks = SKSE::GetTaskInterface())
+            tasks->AddTask([serial]() { ResolveTarget(serial, true); });
     }
 
     void SightNext(Shot preview)
@@ -352,7 +351,7 @@ namespace HookAim
 
     void Tick()
     {
-        onFrameThread = true;
+        if (const auto serial = g_fast.exchange(0)) ResolveTarget(serial, true);
         if (g_dragCancel.exchange(false)) {
             HookDrag::Reset();
             if (g_target.serial && !IsPending(g_target.serial)) g_target = {};

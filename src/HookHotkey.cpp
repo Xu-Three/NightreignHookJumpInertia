@@ -16,7 +16,30 @@ namespace HookHotkey
             RE::AlchemyItem* cost{};
             RE::EffectSetting *cooldown{}, *opportunity{};
             RE::SpellItem *art{}, *fire{}, *first{}, *second{}, *empty{}, *blocked{};
+            RE::SpellItem* direct{};
+            RE::TESIdleForm* idle{};
+            RE::EffectSetting* marker{};
         } forms;
+
+        // 只在本线程施放 BA4 的栈内接收一次 B08。旧入口和后续施放都不能继承这次请求。
+        struct Delivery
+        {
+            bool open{};
+            std::uint32_t serial{};
+        };
+        thread_local Delivery delivery;
+
+        bool Matches(RE::SpellItem* fast)
+        {
+            if (!fast || !forms.idle || !forms.marker || fast->effects.size() != 4 ||
+                forms.fire->effects.size() != 5) return false;
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto* a = fast->effects[i];
+                const auto* b = forms.fire->effects[i];
+                if (!a || !b || !a->baseEffect || a->baseEffect != b->baseEffect) return false;
+            }
+            return fast->effects[3]->baseEffect == forms.marker;
+        }
 
         struct Hold
         {
@@ -119,8 +142,16 @@ namespace HookHotkey
                 last = now;
                 cast(forms.art);
                 HookAim::SightNext(std::move(sight));
-                cast(forms.fire);
-                HookAim::ResolveHotkey(h.prior);
+                if (forms.direct && !HookPull::IsInAir()) {
+                    delivery = { true, 0 };
+                    cast(forms.direct);
+                    const auto serial = delivery.serial;
+                    delivery = {};
+                    if (serial) HookAim::ResolveHotkey(serial);
+                    else logger::warn("[预瞄] 未同步收到地面标记，本次不重复施法");
+                } else {
+                    cast(forms.fire);
+                }
             }
             cast(pay);
         }
@@ -228,7 +259,25 @@ namespace HookHotkey
             std::chrono::duration<float, std::milli>(Clock::now() - before).count());
     }
 
-    void Load(RE::TESDataHandler* data)
+    bool BindStart(std::uint32_t serial)
+    {
+        if (!delivery.open) return false;
+        delivery = { false, serial };
+        return true;
+    }
+
+    void Start(std::uint32_t serial)
+    {
+        auto* player = Player::GetSingleton();
+        auto* process = player ? player->GetActorRuntimeData().currentProcess : nullptr;
+        auto* mt = player ? player->AsMagicTarget() : nullptr;
+        const bool allowed = forms.direct && process && mt && mt->HasMagicEffect(forms.marker) &&
+            Ready(player) && forms.idle->CheckConditions(player, nullptr, false);
+        const bool ok = allowed && HookAim::IsPending(serial) && process->PlayIdle(player, forms.idle, nullptr);
+        if (Settings::hookLog || !ok) logger::info("[原生起手 #{}] 条件 {} 请求 {}", serial, allowed, ok);
+    }
+
+    void Load(RE::TESDataHandler* data, bool bfco)
     {
         auto spell = [&](RE::FormID id) { return data->LookupForm<RE::SpellItem>(id, Settings::plugin); };
         forms = { data->LookupForm<RE::TESObjectARMO>(0xB00, Settings::plugin),
@@ -240,6 +289,13 @@ namespace HookHotkey
             !forms.fire || !forms.first || !forms.second || !forms.empty || !forms.blocked) {
             forms = {};
             logger::warn("[预瞄] 记录不全，保留原始快捷键");
+            return;
         }
+        if (!bfco) return;
+        forms.idle = data->LookupForm<RE::TESIdleForm>(0xD7D, "EldenSkyrim_RimSkills.esp");
+        forms.marker = data->LookupForm<RE::EffectSetting>(Settings::markerID, Settings::plugin);
+        auto* fast = spell(0xBA4);
+        if (Matches(fast)) forms.direct = fast;
+        logger::info("[预瞄] BFCO 地面原生起手 {}", !!forms.direct);
     }
 }

@@ -38,7 +38,7 @@ namespace HookAim
         return .36f - .18f * u * u * (3.f - 2.f * u);
     }
     void SightNext(Shot preview);
-    void ResolveHotkey(std::uint32_t previous);  // 热键施法返回后，主线程可直接交接本发标记
+    void ResolveHotkey(std::uint32_t serial);  // BA4 施法返回后向主线程交接本发编号
     void YieldToPile();      // 桩柱成功起手后结束本发
     void OnDataLoaded();     // 查找标记，注册效果施加事件
     void Reset();            // 切换存档前撤销本发，不重用旧序号
