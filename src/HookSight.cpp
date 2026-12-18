@@ -16,14 +16,14 @@ namespace HookSight
         std::atomic<unsigned> epoch{};
 
         // 将定位和载入分开。只在 HUD 自己的子容器内载入一次，异步完成也不能把已取消的准心重新显示。
-        void Show(bool show, bool hit = false, float x = .5f, float y = .5f, bool prepare = false)
+        void Show(bool show, bool hit = false, float x = .5f, float y = .5f, float scale = 100.f, bool prepare = false)
         {
             if (!show && !prepare && !visible) return;
             visible = show;
             const auto id = ++epoch;
             auto* tasks = SKSE::GetTaskInterface();
             if (!tasks) return;
-            tasks->AddUITask([show, x, y, hit, id, prepare]() {
+            tasks->AddUITask([show, x, y, hit, scale, id, prepare]() {
                 if (id != epoch.load()) return;
                 auto* ui = RE::UI::GetSingleton();
                 if (!ui) return;
@@ -58,6 +58,7 @@ namespace HookSight
                 const float unit = area.right - area.left > width * 8.f ? .05f : 1.f;
                 // SWF 以原图亮点为局部原点。两种颜色和各个分辨率使用相同落点。
                 di.SetVisible(true);
+                di.SetScale(scale, scale);
                 di.SetPosition((area.left + (area.right - area.left) * x) * unit,
                     (area.top + (area.bottom - area.top) * y) * unit);
                 const bool placed = clip.SetDisplayInfo(di);
@@ -69,7 +70,7 @@ namespace HookSight
 
     void Prepare()
     {
-        Show(false, false, .5f, .5f, true);
+        Show(false, false, .5f, .5f, 100.f, true);
     }
 
     void Start()
@@ -102,7 +103,10 @@ namespace HookSight
             logger::info("[预瞄] {} 世界 {:.0f},{:.0f},{:.0f} 屏幕 {:.3f},{:.3f}",
                 shot.hit ? "蓝" : "红", shot.anchor.x, shot.anchor.y, shot.anchor.z, x, y);
         }
-        Show(true, shot.hit, x, y);
+        // 源片近地点较大，远墙和落空较小。围绕亮点连续缩放，避免远端缩到看不清。
+        const float distance = (shot.anchor - player->GetPosition()).Length();
+        const float scale = shot.hit ? std::clamp(67000.f / (distance + 300.f), 65.f, 135.f) : 65.f;
+        Show(true, shot.hit, x, y, scale);
         frame = std::move(shot);
     }
 
