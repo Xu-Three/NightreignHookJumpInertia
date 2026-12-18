@@ -111,6 +111,12 @@ namespace HookHotkey
             if (Settings::hookLog) logger::info("[预瞄] 取消，{}", why);
         }
 
+        bool PreviousAttack(Player* player)
+        {
+            auto* process = player->GetActorRuntimeData().currentProcess;
+            return process && process->high && process->high->attackData;
+        }
+
         void Fire(Player* player, bool resumed = false)
         {
             if (!Ready(player) || interrupt || !Valid(hold.slot, player) || hold.prior != HookAim::CurrentSerial())
@@ -122,12 +128,16 @@ namespace HookHotkey
                 return Cancel("追加过期或连按");
             auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant);
             if (!caster) return Cancel("施法器不可用");
-            // 追加与第一发同为冲刺重击。先退出旧状态，否则 PlayIdle 会被同一状态吞掉。
-            if (pay == forms.second && !waitFrames && hold.prior && now - last < 3200ms) {
+            // 旧攻击的 attackStop 可能晚于新剪辑开播，误关派生窗。同为冲刺重击时还会吞掉起手。
+            // 只在松键后交接。此时不支付，也不再更新准心，等退出时复查本次按键与施放条件。
+            const bool second = pay == forms.second && hold.prior && now - last < 3200ms;
+            const bool switching = forms.direct && pay == forms.first && PreviousAttack(player);
+            if (!resumed && (second || switching)) {
                 waitFrames = 1;
                 player->NotifyAnimationGraph(RE::BSFixedString("attackStop"));
                 return;
             }
+            const auto waited = waitFrames;
             waitFrames = 0;
             const auto h = hold;
             hold = {};
@@ -142,15 +152,18 @@ namespace HookHotkey
                 last = now;
                 cast(forms.art);
                 HookAim::SightNext(std::move(sight));
-                // 追加仍需 B01 等动作图退出重击。此时直接 PlayIdle 即便返回成功也可能不播。
-                const bool direct = forms.direct && pay == forms.first && !HookPull::IsInAir();
+                // 普通首发快起，交接和追加保留 B01。引擎接收 PlayIdle 并不保证切换了攻击。
+                const bool direct = forms.direct && !resumed && pay == forms.first && !HookPull::IsInAir();
                 if (direct || (forms.direct && resumed)) {
                     delivery = { true, 0 };
                     cast(direct ? forms.direct : forms.fire);
                     const auto serial = delivery.serial;
                     delivery = {};
-                    if (serial) HookAim::ResolveHotkey(serial, direct);
-                    else logger::warn("[预瞄] 未同步收到地面标记，本次不重复施法");
+                    if (serial) {
+                        if (Settings::hookLog && resumed && pay == forms.first)
+                            logger::info("[换招起手 #{}] 旧攻击已退出，等待 {} 帧", serial, waited - 1);
+                        HookAim::ResolveHotkey(serial, direct);
+                    } else logger::warn("[预瞄] 未同步收到地面标记，本次不重复施法");
                 } else {
                     cast(forms.fire);
                 }
@@ -178,7 +191,7 @@ namespace HookHotkey
         if (code == suppressed && !key->IsDown()) {
             if (!key->IsPressed()) {
                 suppressed = -1;
-                if (hold.code == code) Fire(player);
+                if (hold.code == code && !waitFrames) Fire(player);
             }
             return true;
         }
@@ -225,8 +238,12 @@ namespace HookHotkey
         if (interrupt || !Ready(player) || hold.prior != HookAim::CurrentSerial() || HookPull::IsInAir())
             return Cancel("中断");
         if (waitFrames) {
-            if (++waitFrames >= 3) Fire(player, true);
-            return;
+            if (++waitFrames < 3) return;
+            if (forms.direct && !hold.free && PreviousAttack(player)) {
+                if (waitFrames >= 7) Cancel("旧攻击未退出");
+                return;
+            }
+            return Fire(player, true);
         }
         const auto elapsed = Clock::now() - hold.start;
         if (elapsed < 155ms) return;

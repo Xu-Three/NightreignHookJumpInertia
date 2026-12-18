@@ -38,7 +38,7 @@ namespace HookAim
         return .36f - .18f * u * u * (3.f - 2.f * u);
     }
     void SightNext(Shot preview);
-    void ResolveHotkey(std::uint32_t serial, bool direct);  // 施法返回后交接编号。追加由主循环发起
+    void ResolveHotkey(std::uint32_t serial, bool direct);  // 施法返回后交接编号。换招与追加由主循环发起
     void YieldToPile();      // 桩柱成功起手后结束本发
     void OnDataLoaded();     // 查找标记，注册效果施加事件
     void Reset();            // 切换存档前撤销本发，不重用旧序号

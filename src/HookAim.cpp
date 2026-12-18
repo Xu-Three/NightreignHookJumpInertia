@@ -66,7 +66,7 @@ namespace HookAim
             {
                 std::lock_guard l(g_lock);
                 if (!g_cast.Pending(serial)) return;
-                g_cast.requireClip = direct && !target.airborne;
+                if (target.airborne) g_cast.requireClip = false;
                 // 只在本发地面分支已确定时提前。空中沿用原有出膛及音效时点。
                 if (!target.airborne && target.serial == serial) g_cast.shot.launch = Settings::groundLaunch;
             }
@@ -325,14 +325,14 @@ namespace HookAim
 
     void ResolveHotkey(std::uint32_t serial, bool direct)
     {
-        if (!direct) return ResolveTarget(serial);  // 等旧攻击退出的追加已在主线程，只处理标记
-        // 施法返回后才可施放锁敌标记。帧更新与主线程任务谁先到谁接手，按编号去重。
+        // 施法返回后才可施放锁敌标记。交接时已在主线程，由 B01 发起动作，同样要求真实开播。
         {
             std::lock_guard lock(g_lock);
             if (!g_cast.Pending(serial)) return;
             g_cast.requireClip = true;
-            g_fast = serial;
+            if (direct) g_fast = serial;
         }
+        if (!direct) return ResolveTarget(serial);
         if (auto* tasks = SKSE::GetTaskInterface())
             tasks->AddTask([serial]() { ResolveTarget(serial, true); });
     }
@@ -486,7 +486,7 @@ namespace HookAim
             if (since < Settings::startFallback) return false;
             if (g_cast.ExpireUnplayed()) {
                 g_dragCancel = true;
-                logger::warn("[钩爪 #{}] 原生起手未开播，撤销本发", g_cast.shot.serial);
+                logger::warn("[钩爪 #{}] 快捷起手未开播，撤销本发", g_cast.shot.serial);
                 return false;
             }
             g_cast.shot.started = g_cast.shot.fallback = true;
