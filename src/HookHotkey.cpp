@@ -153,7 +153,8 @@ namespace HookHotkey
                 const bool power = previous && previous->event == std::string_view("attackPowerStart_Sprint");
                 hold.switching = previous && !(chain && power && branched != hold.prior);
                 const bool instant = hold.switching && !CastSwitch::PileActive(player);
-                hold.sprint = instant && power;
+                // 冲刺轻击退出中也会重播普通重击，实跑和钩爪派生后都可复现。
+                hold.sprint = instant && (power || previous->event == std::string_view("attackStartSprint"));
                 player->NotifyAnimationGraph(RE::BSFixedString(instant ? "PowerAttackStop" : "attackStop"));
                 if (instant) player->NotifyAnimationGraph(RE::BSFixedString("IdleStop"));
                 return;
@@ -178,7 +179,7 @@ namespace HookHotkey
                     delivery = {};
                     if (serial) {
                         if (Settings::hookLog && h.switching) {
-                            if (h.sprint) logger::info("[换招起手 #{}] 冲刺重击已退出，等待 {} ms", serial,
+                            if (h.sprint) logger::info("[换招起手 #{}] 冲刺攻击已退出，等待 {} ms", serial,
                                 std::chrono::duration_cast<std::chrono::milliseconds>(now - h.released).count());
                             else logger::info("[换招起手 #{}] 旧攻击已退出，等待 {} 帧", serial, h.wait - 1);
                         }
@@ -287,7 +288,7 @@ namespace HookHotkey
                 return;
             }
             if (hold.sprint) {
-                // 同一冲刺重击再入，攻击记录已空时仍可能重播旧片。仅此分支让出选片时间。
+                // 两种冲刺攻击共享进入重击的过渡。仅在这两种攻击切钩时让出选片时间。
                 const auto gap = Clock::now() - hold.released;
                 if (gap < 240ms) return;
                 if (gap > 420ms) return Cancel("冲刺交接超时");

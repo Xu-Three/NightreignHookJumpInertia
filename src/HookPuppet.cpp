@@ -94,6 +94,7 @@ namespace HookPuppet
         Refs Collect(RE::NiAVObject* a_root)
         {
             Refs r;
+            RE::NiAVObject* visible = nullptr;
             RE::BSVisit::TraverseScenegraphObjects(a_root, [&](RE::NiAVObject* a_obj) {
                 const std::string_view n = a_obj->name.c_str() ? a_obj->name.c_str() : "";
                 if (!n.starts_with("NWS_")) {
@@ -109,9 +110,10 @@ namespace HookPuppet
                         r.puppets.back().segs[k] = a_obj;   // 同一实例里钩索节紧跟在钩爪头之后（hook_nodes.add_puppet 的顺序）
                     }
                 } else if (n == "NWS_RopeRoot") {
-                    r.ropeRoot = a_obj;                     // 多个发射器实例时取最后挂上的（新施放的）
+                    r.ropeRoot = a_obj;
                 } else if (n == "NWS_LaunchPt") {
                     r.launch = a_obj;
+                    if (a_obj->world.scale > .01f) visible = a_obj;
                 } else if (n == "NWS_HookHeadRest") {
                     r.headRest.push_back(a_obj);
                 } else if (n.size() == 14 && n.starts_with("NWS_DockRope") &&
@@ -121,7 +123,18 @@ namespace HookPuppet
                 }
                 return RE::BSVisit::BSVisitControl::kContinue;
             });
-            // 收纳节直挂发射器根。仅允许与最新出绳口同一发射器的节点参与近手绘制。
+            // 并存的旧机械可能排在可见机械后面。只在最后一套已隐藏时，改用
+            // 本帧可见爪口和它的同级绳根。所有机械均隐藏时维持原来的等待和收纳。
+            if (visible && visible != r.launch && visible->parent) {
+                for (auto& child : visible->parent->GetChildren()) {
+                    if (child && child->name == std::string_view("NWS_RopeRoot")) {
+                        r.launch = visible;
+                        r.ropeRoot = child.get();
+                        break;
+                    }
+                }
+            }
+            // 收纳节直挂发射器根。仅允许与当前出绳口同一发射器的节点参与近手绘制。
             if (r.ropeRoot && r.launch && r.launch->parent == r.ropeRoot->parent) {
                 for (auto* node : r.docks) {
                     for (auto* p = r.ropeRoot->parent; p; p = p->parent) {
@@ -206,11 +219,15 @@ namespace HookPuppet
                 // 快收已结束而待机爪头还在等旧时间轴。只接管当前机械的空白段，保持隐藏父节点与跳跃交接。
                 if (s.ground && !s.jumpVisual && t < 1.48f && g_track.launched && !r.headRest.empty() &&
                     !HookContact::Interrupted(s.serial)) {
-                    auto* rest = r.headRest.back();
-                    if (rest && rest->parent && rest->parent->world.scale > .01f && rest->world.scale < .01f) {
-                        auto dock = rest->world;
-                        dock.scale = 1.25f * rest->parent->world.scale;
-                        Put(rest, dock);
+                    for (auto* rest : r.headRest) {
+                        auto* parent = rest->parent;
+                        if (r.launch && parent && r.launch->parent == parent &&
+                            parent->world.scale > .01f && rest->world.scale < .01f) {
+                            auto dock = rest->world;
+                            dock.scale = 1.25f * parent->world.scale;
+                            Put(rest, dock);
+                            break;
+                        }
                     }
                     return;
                 }
